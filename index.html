@@ -411,7 +411,7 @@ footer.site-footer a:hover{text-decoration:underline}
 
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-<script src="engine.js?v=7"></script>
+<script src="engine.js?v=8"></script>
 <script>
 (function () {
   'use strict';
@@ -652,6 +652,38 @@ footer.site-footer a:hover{text-decoration:underline}
         return;
       }
 
+      if (res.isPartialFallback) {
+        State.decBlob = null;
+        State.decDataUri = '';
+        $('decImgBox').classList.add('hidden');
+        $('decImgActions').classList.add('hidden');
+        const linksBox = $('decLinksBox');
+        linksBox.classList.remove('hidden');
+        linksBox.innerHTML =
+          '<div class="meta" style="line-height:1.6;padding:8px 2px">' +
+          '<strong style="color:#fbbf24">0 / ' + totL + ' QR layers decoded from this camera photo</strong> (detected QR V' + res.version + ' • ' + res.gridSize + '×' + res.gridSize + ' • ΔE ' + res.meanErr.toFixed(1) + ').<br>' +
+          'Dense V35–V40 colored QRs have tiny dots that blur on handheld phone cameras shooting a screen. ' +
+          'For phone-camera scanning, generate with <strong>Phone Camera Easy (30% EC • Big Dots)</strong>, or transfer/upload the saved PNG directly.' +
+          '</div>';
+        $('decSummary').textContent = 'Camera Photo Too Dense / Blurry to Decode';
+        $('decMeta').textContent = res.method + ' • Est QR V' + res.version + ' (' + res.gridSize + '×' + res.gridSize + ') • ΔE ' + res.meanErr.toFixed(1);
+        $('decBadge').textContent = '0 / ' + totL + ' LAYERS';
+        $('decBadge').className = 'pill warn';
+        $('decLayersBadge').textContent = '0 / ' + totL + ' Layers';
+        const lList = $('decLayersList');
+        lList.innerHTML = '';
+        res.layerResults.forEach(lr => {
+          const div = document.createElement('div');
+          div.className = 'layer-item';
+          div.innerHTML =
+            '<span><strong style="color:' + lr.hex + '">&bull;</strong> ' + lr.name + '</span>' +
+            '<span class="pill err">FAILED</span>';
+          lList.appendChild(div);
+        });
+        $('decTilesGrid').innerHTML = '';
+        return;
+      }
+
       $('decImgBox').classList.remove('hidden');
       $('decImgActions').classList.remove('hidden');
       $('decLinksBox').classList.add('hidden');
@@ -661,19 +693,12 @@ footer.site-footer a:hover{text-decoration:underline}
       State.decDataUri = await E.blobToDataUrl(res.imageBlob);
 
       $('decImg').src = State.decUrl;
-      if (res.isPartialFallback) {
-        $('decSummary').textContent = 'Rectified QR Preview (0 / ' + totL + ' layers passed EC — move closer or use 30% EC mode)';
-        $('decMeta').textContent = res.method + ' • Est QR V' + res.version + ' (' + res.gridSize + '×' + res.gridSize + ') • ΔE ' + res.meanErr.toFixed(1);
-        $('decBadge').textContent = '0 / ' + totL + ' LAYERS';
-        $('decBadge').className = 'pill warn';
-      } else {
-        $('decSummary').textContent = (res.recoveredTiles < 16 && !res.isStreamMode && !res.isUrlMode ? 'Partial Image Reconstructed (' : 'Image Reconstructed (') + res.width + '×' + res.height + ' • ' + fmtBytes(res.imageBlob.size) + ')';
-        $('decMeta').textContent = res.method + ' • QR V' + res.version + ' (' + res.gridSize + '×' + res.gridSize + ') • Layout ' + res.layout + ' • ΔE ' + res.meanErr.toFixed(1);
-        $('decBadge').textContent = res.isStreamMode
-          ? (res.decodedLayers + ' / ' + totL + ' LAYERS')
-          : (res.isUrlMode ? (res.urlEntries.length + ' IMAGE URL' + (res.urlEntries.length === 1 ? '' : 'S')) : (res.recoveredTiles + ' / 16 TILES'));
-        $('decBadge').className = 'pill ' + (res.decodedLayers === totL ? 'ok' : 'warn');
-      }
+      $('decSummary').textContent = (res.recoveredTiles < 16 && !res.isStreamMode && !res.isUrlMode ? 'Partial Image Reconstructed (' : 'Image Reconstructed (') + res.width + '×' + res.height + ' • ' + fmtBytes(res.imageBlob.size) + ')';
+      $('decMeta').textContent = res.method + ' • QR V' + res.version + ' (' + res.gridSize + '×' + res.gridSize + ') • Layout ' + res.layout + ' • ΔE ' + res.meanErr.toFixed(1);
+      $('decBadge').textContent = res.isStreamMode
+        ? (res.decodedLayers + ' / ' + totL + ' LAYERS')
+        : (res.isUrlMode ? (res.urlEntries.length + ' IMAGE URL' + (res.urlEntries.length === 1 ? '' : 'S')) : (res.recoveredTiles + ' / 16 TILES'));
+      $('decBadge').className = 'pill ' + (res.decodedLayers === totL ? 'ok' : 'warn');
       State.decUrlEntries = res.isUrlMode ? res.urlEntries : null;
       $('decLayoutSel').classList.toggle('hidden', !res.isUrlMode);
       if (res.isUrlMode) $('decLayoutSel').value = 'auto';

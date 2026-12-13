@@ -506,7 +506,8 @@
         tc.width = tw; tc.height = th;
         const tctx = tc.getContext('2d');
         tctx.drawImage(sourceCanvas, x0, y0, tw, th, 0, 0, tw, th);
-        const blob = await fitTileCanvas(tc, tileCap, mime);
+        // Keep full resolution first (high quality); greedy layer packer will only trim if a layer overflows
+        const blob = await canvasToBlob(tc, mime, 0.85);
         if (jobCheck && !jobCheck()) return null;
         const bytes = await blobToBytes(blob);
         parts.push({ index: idx, canvas: tc, blob, bytes, size: bytes.length, ok: bytes.length <= tileCap });
@@ -751,31 +752,60 @@
   }
 
   // ---- STACK 16 INDEPENDENT TILES INTO 1 SINGLE 16-COLOR QR CODE ----
-  // Interleaves 16 independent WebP tiles across 4 physical QR layers (4 tiles/layer).
-  // Advantage: even if a blurry/glared phone photo loses 1, 2, or 3 layers, every surviving
-  // layer still reconstructs its 4 tiles into the image (4/16, 8/16, 12/16, or 16/16)!
+  // Uses greedy size-balanced layer assignment (heaviest tile -> lightest layer) so detailed
+  // center tiles share budget with lightweight background tiles and NEVER get needlessly downscaled!
   async function encodeStackedColorQr(parts, layoutStr, mime, ecLevel) {
     if (!parts || parts.length !== 16) throw new Error('Expected 16 image tiles');
     const ec = ['L', 'M', 'Q', 'H'].includes(ecLevel) ? ecLevel : 'M';
     const maxLayer = MAX_LAYER_BYTES[ec];
 
+    // Sort tiles largest -> smallest and greedily place each into the lightest layer (max 4 tiles/layer)
+    const sorted = parts.slice().sort((a, b) => b.size - a.size);
     const layerBuckets = [[], [], [], []];
-    for (let i = 0; i < 16; i++) layerBuckets[i % 4].push(parts[i]);
+    const layerTotals = [0, 0, 0, 0];
+    for (let i = 0; i < sorted.length; i++) {
+      let bestL = -1, bestSum = 1e18;
+      for (let l = 0; l < 4; l++) {
+        if (layerBuckets[l].length < 4 && layerTotals[l] < bestSum) {
+          bestSum = layerTotals[l];
+          bestL = l;
+        }
+      }
+      layerBuckets[bestL].push(sorted[i]);
+      layerTotals[bestL] += sorted[i].size;
+    }
 
     const layerPackets = [];
     for (let l = 0; l < 4; l++) {
       let pkt = packLayerBinary(layerBuckets[l], layoutStr, mime, l);
       if (pkt.length > maxLayer) {
-        const tighterCap = Math.max(60, Math.floor((maxLayer - 16) / 4));
+        // Proportionally trim only the tiles in this overflowing layer (preserving relative detail!)
+        const avail = Math.max(120, maxLayer - 20);
+        const curSum = layerBuckets[l].reduce((s, t) => s + t.size, 0);
+        const ratio = avail / Math.max(1, curSum);
         const refit = [];
         for (let t = 0; t < layerBuckets[l].length; t++) {
           const orig = layerBuckets[l][t];
-          const b = await fitTileCanvas(orig.canvas, tighterCap, mime);
+          const targetB = Math.max(50, Math.floor(orig.size * ratio));
+          const b = orig.size <= targetB ? orig.blob : await fitTileCanvas(orig.canvas, targetB, mime);
           const bytes = await blobToBytes(b);
-          refit.push({ index: orig.index, canvas: orig.canvas, blob: b, bytes, size: bytes.length, ok: bytes.length <= tighterCap });
+          refit.push({ index: orig.index, canvas: orig.canvas, blob: b, bytes, size: bytes.length, ok: true });
         }
         layerBuckets[l] = refit;
         pkt = packLayerBinary(refit, layoutStr, mime, l);
+        // Hard safety cap if still slightly over maxLayer
+        if (pkt.length > maxLayer) {
+          const strictCap = Math.max(50, Math.floor((maxLayer - 20) / 4));
+          const refit2 = [];
+          for (let t = 0; t < layerBuckets[l].length; t++) {
+            const orig = layerBuckets[l][t];
+            const b = orig.size <= strictCap ? orig.blob : await fitTileCanvas(orig.canvas, strictCap, mime);
+            const bytes = await blobToBytes(b);
+            refit2.push({ index: orig.index, canvas: orig.canvas, blob: b, bytes, size: bytes.length, ok: true });
+          }
+          layerBuckets[l] = refit2;
+          pkt = packLayerBinary(refit2, layoutStr, mime, l);
+        }
       }
       layerPackets.push(pkt);
     }
@@ -1037,15 +1067,17 @@
     const { data, width: w, height: h } = imgData;
     const alignField = useAlignField ? buildAlignmentOffsetField(imgData, n) : null;
     const sampled = new Float32Array(n * n * 3);
+    const mLo = useAlignField ? 0.38 : 0.30;
+    const mHi = useAlignField ? 0.62 : 0.70;
     for (let r = 0; r < n; r++) {
       const y0 = (r * h) / n, y1 = ((r + 1) * h) / n;
       for (let c = 0; c < n; c++) {
         const x0 = (c * w) / n, x1 = ((c + 1) * w) / n;
         const off = alignField ? interpAlignmentOffset(alignField, r, c) : [0, 0];
-        const cy0 = clamp(Math.round(y0 + off[1] + 0.30 * (y1 - y0)), 0, h - 1);
-        const cy1 = clamp(Math.max(cy0 + 1, Math.round(y0 + off[1] + 0.70 * (y1 - y0))), 1, h);
-        const cx0 = clamp(Math.round(x0 + off[0] + 0.30 * (x1 - x0)), 0, w - 1);
-        const cx1 = clamp(Math.max(cx0 + 1, Math.round(x0 + off[0] + 0.70 * (x1 - x0))), 1, w);
+        const cy0 = clamp(Math.round(y0 + off[1] + mLo * (y1 - y0)), 0, h - 1);
+        const cy1 = clamp(Math.max(cy0 + 1, Math.round(y0 + off[1] + mHi * (y1 - y0))), 1, h);
+        const cx0 = clamp(Math.round(x0 + off[0] + mLo * (x1 - x0)), 0, w - 1);
+        const cx1 = clamp(Math.max(cx0 + 1, Math.round(x0 + off[0] + mHi * (x1 - x0))), 1, w);
         const rs = [], gs = [], bs = [];
         for (let yy = cy0; yy < cy1; yy++) {
           for (let xx = cx0; xx < cx1; xx++) {
