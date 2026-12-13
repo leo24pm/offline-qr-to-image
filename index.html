@@ -314,11 +314,12 @@ footer.site-footer a:hover{text-decoration:underline}
           </div>
         </div>
 
-        <div class="preview-box">
+        <div id="decImgBox" class="preview-box">
           <img id="decImg" alt="Reconstructed 1-bit image">
         </div>
+        <div id="decLinksBox" class="hidden" style="margin-top:8px"></div>
 
-        <div class="grid3" style="margin-top:12px">
+        <div id="decImgActions" class="grid3" style="margin-top:12px">
           <button type="button" id="btnDlImg" class="btn primary" disabled>Download Image</button>
           <button type="button" id="btnShareImg" class="btn" disabled>Share Image</button>
           <button type="button" id="btnCopyUri" class="btn" disabled>Copy Data URI</button>
@@ -549,6 +550,50 @@ footer.site-footer a:hover{text-decoration:underline}
 
     try {
       const res = await E.decodeStackedColorQr(imgEl, State.mime);
+      const totL = res.totalLayers || 4;
+
+      if (res.isTextOnly) {
+        State.decBlob = null;
+        State.decDataUri = '';
+        State.decUrlEntries = null;
+        $('decLayoutSel').classList.add('hidden');
+        $('decImgBox').classList.add('hidden');
+        $('decImgActions').classList.add('hidden');
+        const linksBox = $('decLinksBox');
+        linksBox.classList.remove('hidden');
+        linksBox.innerHTML =
+          '<div class="meta" style="margin-bottom:8px">This Color QR contains <strong>' + res.allCqrEntries.length + ' text/web link(s)</strong> (not image Data-URIs):</div>' +
+          res.allCqrEntries.map(ent => {
+            const safe = ent.text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+            const isHttp = /^https?:\/\//i.test(ent.text);
+            const body = isHttp
+              ? '<a href="' + safe + '" target="_blank" rel="noopener noreferrer" style="color:#93c5fd;word-break:break-all">' + safe + '</a>'
+              : '<span class="mono" style="word-break:break-all">' + safe + '</span>';
+            return '<div class="layer-item" style="margin-bottom:6px"><span><strong>#' + ent.index + '</strong> ' + body + '</span></div>';
+          }).join('');
+        $('decSummary').textContent = 'Decoded ' + res.allCqrEntries.length + ' Links / Entries';
+        $('decMeta').textContent = res.method + ' • QR V' + res.version + ' (' + res.gridSize + '×' + res.gridSize + ') • ΔE ' + res.meanErr.toFixed(1);
+        $('decBadge').textContent = res.allCqrEntries.length + ' LINKS';
+        $('decBadge').className = 'pill ok';
+        $('decLayersBadge').textContent = res.decodedLayers + ' / ' + totL + ' Layers';
+        const lList = $('decLayersList');
+        lList.innerHTML = '';
+        res.layerResults.forEach(lr => {
+          const div = document.createElement('div');
+          div.className = 'layer-item';
+          div.innerHTML =
+            '<span><strong style="color:' + lr.hex + '">&bull;</strong> ' + lr.name + '</span>' +
+            '<span class="pill ' + (lr.ok ? 'ok' : 'err') + '">' + (lr.ok ? (lr.bytes + ' B') : 'FAILED') + '</span>';
+          lList.appendChild(div);
+        });
+        $('decTilesGrid').innerHTML = '';
+        toast('Decoded ' + res.allCqrEntries.length + ' links from Color QR');
+        return;
+      }
+
+      $('decImgBox').classList.remove('hidden');
+      $('decImgActions').classList.remove('hidden');
+      $('decLinksBox').classList.add('hidden');
       if (State.decUrl) URL.revokeObjectURL(State.decUrl);
       State.decBlob = res.imageBlob;
       State.decUrl = URL.createObjectURL(res.imageBlob);
@@ -557,7 +602,6 @@ footer.site-footer a:hover{text-decoration:underline}
       $('decImg').src = State.decUrl;
       $('decSummary').textContent = 'Image Reconstructed (' + res.width + '×' + res.height + ' • ' + fmtBytes(res.imageBlob.size) + ')';
       $('decMeta').textContent = res.method + ' • QR V' + res.version + ' (' + res.gridSize + '×' + res.gridSize + ') • Layout ' + res.layout + ' • ΔE ' + res.meanErr.toFixed(1);
-      const totL = res.totalLayers || 4;
       State.decUrlEntries = res.isUrlMode ? res.urlEntries : null;
       $('decLayoutSel').classList.toggle('hidden', !res.isUrlMode);
       if (res.isUrlMode) $('decLayoutSel').value = 'auto';

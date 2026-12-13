@@ -1075,13 +1075,13 @@
     return '';
   }
 
-  function unpackCqrUrlEntries(layerTexts) {
+  function unpackAllCqrEntries(layerTexts) {
     const entries = [];
     const usesPack = layerTexts.some(t => t && (t.startsWith(CQR_PACK_PREFIX) || t === CQR_EMPTY));
     if (!usesPack) {
       layerTexts.forEach((t, i) => {
-        const uri = extractImageUriFromText(t);
-        if (uri) entries.push({ index: i + 1, uri });
+        const s = String(t || '').trim();
+        if (s) entries.push({ index: i + 1, text: s, uri: extractImageUriFromText(s) });
       });
       return entries;
     }
@@ -1094,13 +1094,12 @@
           if (sep === -1) continue;
           const idx = parseInt(line.slice(0, sep), 10);
           if (isNaN(idx) || idx < 1 || idx > 16) continue;
-          const val = line.slice(sep + 1).replace(/\\n/g, '\n').replace(/\\\\/g, '\\');
-          const uri = extractImageUriFromText(val);
-          if (uri) entries.push({ index: idx, uri });
+          const val = line.slice(sep + 1).replace(/\\n/g, '\n').replace(/\\\\/g, '\\').trim();
+          if (val) entries.push({ index: idx, text: val, uri: extractImageUriFromText(val) });
         }
       } else {
-        const uri = extractImageUriFromText(t);
-        if (uri) entries.push({ index: entries.length + 1, uri });
+        const s = String(t).trim();
+        if (s) entries.push({ index: entries.length + 1, text: s, uri: extractImageUriFromText(s) });
       }
     }
     entries.sort((a, b) => a.index - b.index);
@@ -1309,12 +1308,13 @@
             }
           }
 
-          const urlEntries = (!isStreamMode && recoveredTiles === 0 && rawLayerTexts.some(Boolean))
-            ? unpackCqrUrlEntries(rawLayerTexts)
+          const allCqrEntries = (!isStreamMode && recoveredTiles === 0 && rawLayerTexts.some(Boolean))
+            ? unpackAllCqrEntries(rawLayerTexts)
             : [];
-          const isUrlMode = urlEntries.length > 0;
+          const urlEntries = allCqrEntries.filter(e => !!e.uri);
+          const isUrlMode = allCqrEntries.length > 0;
           const totalL = palSpec.layers.length;
-          const effectiveUnits = isStreamMode ? (decodedLayers * 4) : (isUrlMode ? urlEntries.length : recoveredTiles);
+          const effectiveUnits = isStreamMode ? (decodedLayers * 4) : (isUrlMode ? allCqrEntries.length : recoveredTiles);
           const score = (decodedLayers / totalL) * 120 + effectiveUnits * 5 + finderScore * 15 - meanErr * 0.4;
 
           if (score > bestScore && (effectiveUnits > 0 || !best)) {
@@ -1328,10 +1328,11 @@
               recoveredTiles: effectiveUnits,
               isStreamMode,
               isUrlMode,
+              allCqrEntries,
               urlEntries,
               expectedTotalChunks,
               streamChunks,
-              layout: isStreamMode ? 'Full Stream' : (isUrlMode ? autoGridForCount(urlEntries.length) : detectedLayout),
+              layout: isStreamMode ? 'Full Stream' : (isUrlMode ? autoGridForCount(urlEntries.length || allCqrEntries.length) : detectedLayout),
               mime: detectedMime,
               meanErr,
               tileBlobs,
@@ -1462,15 +1463,32 @@
     }
 
     if (best.isUrlMode) {
-      const stitchedUrl = await stitchUrlEntriesToImage(best.urlEntries, 'auto', outputMime);
+      if (best.urlEntries && best.urlEntries.length > 0) {
+        try {
+          const stitchedUrl = await stitchUrlEntriesToImage(best.urlEntries, 'auto', outputMime);
+          return {
+            ...best,
+            panelCount: 1,
+            isTextOnly: false,
+            layout: stitchedUrl.layout,
+            imageBlob: stitchedUrl.blob,
+            imageCanvas: stitchedUrl.canvas,
+            width: stitchedUrl.width,
+            height: stitchedUrl.height,
+          };
+        } catch (_) {
+          // URLs are web links / text rather than image files — return decoded text entries cleanly!
+        }
+      }
       return {
         ...best,
         panelCount: 1,
-        layout: stitchedUrl.layout,
-        imageBlob: stitchedUrl.blob,
-        imageCanvas: stitchedUrl.canvas,
-        width: stitchedUrl.width,
-        height: stitchedUrl.height,
+        isTextOnly: true,
+        layout: 'Text / Links',
+        imageBlob: null,
+        imageCanvas: null,
+        width: 0,
+        height: 0,
       };
     }
 
