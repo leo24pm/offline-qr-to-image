@@ -1,0 +1,716 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0b0f17">
+<title>Offline QR to Image — 1-Bit WebP to Single 16-Color QR Encoder &amp; Decoder</title>
+<meta name="description" content="Convert any photo into an ultra-compact 1-bit WebP, split into 16 tiles, stack all 16 tiles into a single print-safe 16-color QR code with auto-calibration bar, and decode colored QR codes back into images 100% offline in your browser.">
+<meta name="keywords" content="offline qr to image, 16 color qr code, image to qr code, 1-bit webp, cmyk qr code, color qr decoder, offline image transfer, otsu dithering, cielab calibration, client-side">
+<meta name="author" content="leo24pm">
+<meta name="robots" content="index, follow">
+<link rel="canonical" href="https://leo24pm.github.io/offline-qr-to-image/">
+<link rel="icon" type="image/svg+xml" href="favicon.svg">
+<link rel="manifest" href="manifest.webmanifest">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Offline QR to Image">
+<meta property="og:title" content="Offline QR to Image — 1-Bit WebP to Single 16-Color QR Encoder &amp; Decoder">
+<meta property="og:description" content="Compress any photo to 1-bit WebP, split into 16 tiles, stack into 1 print-safe 16-color QR code, and decode back to an image 100% offline.">
+<meta property="og:url" content="https://leo24pm.github.io/offline-qr-to-image/">
+<meta property="og:image" content="https://leo24pm.github.io/offline-qr-to-image/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Offline QR to Image — 1-Bit WebP to Single 16-Color QR Encoder &amp; Decoder">
+<meta name="twitter:description" content="Pack an entire 1-bit image into a single print-safe 16-color QR code and decode it back offline in your browser.">
+<meta name="twitter:image" content="https://leo24pm.github.io/offline-qr-to-image/og-image.png">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "WebApplication",
+  "name": "Offline QR to Image",
+  "url": "https://leo24pm.github.io/offline-qr-to-image/",
+  "description": "Free, open-source, 100% client-side web app that converts images to 1-bit WebP, splits them into 16 tiles, stacks them into a single print-safe 16-color QR code with auto-calibration bar, and decodes colored QR codes back into full images.",
+  "applicationCategory": "MultimediaApplication",
+  "operatingSystem": "Any",
+  "browserRequirements": "Requires a modern browser with HTML5 Canvas support",
+  "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+  "license": "https://opensource.org/licenses/MIT",
+  "author": { "@type": "Person", "name": "leo24pm", "url": "https://github.com/leo24pm" }
+}
+</script>
+<style>
+:root{
+  --bg:#0b0f17;--card:#131a26;--card2:#1a2436;--border:#263248;
+  --text:#e6edf7;--muted:#8fa1bc;--accent:#2563eb;--accent-h:#1d4ed8;
+  --ok:#16a34a;--ok-bg:rgba(22,163,74,.16);--err:#dc2626;--err-bg:rgba(220,38,38,.16);
+  --warn:#d97706;--warn-bg:rgba(217,119,6,.16);--r:12px;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;padding:0;background:var(--bg);color:var(--text);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;font-size:14px;line-height:1.45}
+body{padding-bottom:44px}
+.wrap{max-width:840px;margin:0 auto;padding:14px 12px}
+#errBar{display:none;background:var(--err-bg);border:1px solid var(--err);color:#fecaca;padding:10px 12px;border-radius:var(--r);margin-bottom:10px;font-size:12px;word-break:break-word}
+#errBar.show{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}
+#errBar button{background:transparent;border:1px solid #f87171;color:#fecaca;border-radius:6px;padding:2px 8px;cursor:pointer;font-size:11px;flex-shrink:0}
+header{display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:12px;gap:10px;flex-wrap:wrap}
+.brand{display:flex;align-items:center;gap:10px}
+.brand-icon{width:36px;height:36px;border-radius:9px;flex-shrink:0;border:1px solid var(--border)}
+h1{margin:0;font-size:18px;font-weight:700;letter-spacing:.2px;line-height:1.2}
+.subtitle{margin:2px 0 0;font-size:12px;color:var(--muted)}
+.pill{font-size:11px;font-weight:700;padding:3px 9px;border-radius:999px;border:1px solid var(--border);background:var(--card2);color:var(--muted);white-space:nowrap}
+.pill.ok{color:#4ade80;border-color:#15803d;background:var(--ok-bg)}
+.pill.err{color:#f87171;border-color:#b91c1c;background:var(--err-bg)}
+.pill.warn{color:#fbbf24;border-color:#b45309;background:var(--warn-bg)}
+.tabs{display:grid;grid-template-columns:1fr 1fr;gap:6px;background:var(--card);border:1px solid var(--border);border-radius:var(--r);padding:5px;margin-bottom:12px}
+.tab{background:transparent;border:0;color:var(--muted);padding:10px 8px;border-radius:8px;font-weight:700;font-size:13px;cursor:pointer;transition:background .15s,color .15s}
+.tab:hover:not(.active){color:var(--text);background:rgba(255,255,255,.04)}
+.tab.active{background:var(--accent);color:#fff}
+.tab:focus-visible,.btn:focus-visible,label.btn:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid #60a5fa;outline-offset:2px}
+.panel{display:none}
+.panel.active{display:block}
+.card{background:var(--card);border:1px solid var(--border);border-radius:var(--r);padding:13px;margin-bottom:12px}
+.row{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+@media(max-width:620px){.grid2.stack-sm{grid-template-columns:1fr}}
+.btn,label.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;background:var(--card2);color:var(--text);border:1px solid var(--border);border-radius:9px;padding:9px 12px;font-size:13px;font-weight:600;cursor:pointer;text-decoration:none;user-select:none;min-height:38px;transition:background .15s,border-color .15s,transform .08s}
+.btn:hover,label.btn:hover{border-color:#3b4d6b;background:#202d42}
+.btn:active:not(:disabled),label.btn:active{transform:translateY(1px)}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.btn.primary,label.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+.btn.primary:hover,label.btn.primary:hover{background:var(--accent-h);border-color:var(--accent-h)}
+.btn.sm{padding:6px 10px;font-size:12px;min-height:30px;border-radius:7px}
+.file-inp{position:absolute;width:1px;height:1px;opacity:0;overflow:hidden;pointer-events:none}
+.drop{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:32px 16px;border:2px dashed var(--border);border-radius:var(--r);text-align:center;cursor:pointer;color:var(--muted);transition:border-color .15s,background .15s}
+.drop:hover,.drop.dragover{border-color:var(--accent);background:rgba(37,99,235,.09);color:var(--text)}
+.drop strong{color:var(--text);font-size:15px}
+.meta{font-size:12px;color:var(--muted)}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.preview-box{position:relative;background:#080c12;border:1px solid var(--border);border-radius:10px;min-height:220px;display:flex;align-items:center;justify-content:center;overflow:hidden;padding:8px}
+.preview-box.qr-bg{background:#ffffff;padding:10px}
+.preview-box img{max-width:100%;max-height:380px;object-fit:contain;image-rendering:pixelated;border-radius:4px;display:block}
+.hold-btn{position:absolute;right:10px;bottom:10px;background:rgba(11,15,23,.85);backdrop-filter:blur(4px)}
+.section-label{font-size:12px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.5px;margin-bottom:6px;display:flex;justify-content:space-between;align-items:center}
+.field{margin-bottom:10px}
+.field:last-child{margin-bottom:0}
+.field label{display:flex;justify-content:space-between;font-size:12px;color:var(--muted);margin-bottom:4px}
+select,input[type="number"]{width:100%;background:#0e1420;color:var(--text);border:1px solid var(--border);border-radius:8px;padding:8px 10px;font-size:13px;font-family:inherit}
+input[type="range"]{width:100%;accent-color:var(--accent);margin:2px 0}
+.switch{display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;user-select:none}
+.switch input{width:17px;height:17px;accent-color:var(--accent)}
+details.drawer{background:var(--card);border:1px solid var(--border);border-radius:var(--r);padding:11px 13px;margin-bottom:12px}
+details.drawer summary{font-weight:700;cursor:pointer;list-style:none;display:flex;justify-content:space-between;align-items:center}
+details.drawer summary::-webkit-details-marker{display:none}
+.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:8px;margin-top:10px}
+.tile{background:var(--card2);border:1px solid var(--border);border-radius:9px;padding:7px;display:flex;flex-direction:column;gap:5px}
+.tile-img{background:#080c12;border-radius:6px;aspect-ratio:1/1;display:flex;align-items:center;justify-content:center;overflow:hidden}
+.tile-img img{width:100%;height:100%;object-fit:contain;image-rendering:pixelated;display:block}
+.pal-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(145px,1fr));gap:6px;margin-top:10px}
+.swatch{display:flex;align-items:center;gap:7px;background:#0e1420;border:1px solid var(--border);border-radius:8px;padding:5px 7px;font-size:11px}
+.swatch-box{width:18px;height:18px;border-radius:4px;border:1px solid rgba(255,255,255,.25);flex-shrink:0}
+.layer-list{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin-top:10px}
+@media(max-width:520px){.layer-list{grid-template-columns:1fr}}
+.layer-item{background:#0e1420;border:1px solid var(--border);border-radius:8px;padding:8px 10px;display:flex;justify-content:space-between;align-items:center;font-size:12px}
+.toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%) translateY(16px);background:#111827;color:#f8fafc;border:1px solid #334155;padding:9px 14px;border-radius:10px;font-size:12px;font-weight:600;box-shadow:0 10px 25px rgba(0,0,0,.45);opacity:0;pointer-events:none;transition:opacity .18s,transform .18s;z-index:1100;max-width:90vw;text-align:center}
+.toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+footer.site-footer{margin-top:18px;padding-top:12px;border-top:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px;color:var(--muted)}
+footer.site-footer a{color:#93c5fd;text-decoration:none}
+footer.site-footer a:hover{text-decoration:underline}
+.hidden{display:none!important}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div id="errBar" role="alert">
+    <span id="errBarMsg"></span>
+    <button type="button" id="errBarClose">Dismiss</button>
+  </div>
+
+  <header>
+    <div class="brand">
+      <img class="brand-icon" src="favicon.svg" alt="" width="36" height="36">
+      <div>
+        <h1>Offline QR to Image</h1>
+        <p class="subtitle">1-Bit WebP &rarr; 16 Split Tiles &rarr; 1 Stacked Print-Safe 16-Color QR &amp; Offline Decoder</p>
+      </div>
+    </div>
+    <div class="row">
+      <span id="fmtBadge" class="pill">WEBP</span>
+      <span id="libBadge" class="pill warn">Engines: Loading</span>
+    </div>
+  </header>
+
+  <nav class="tabs" role="tablist" aria-label="Encode or Decode">
+    <button type="button" class="tab active" role="tab" aria-selected="true" aria-controls="panel-encode" data-tab="encode">1. Image &rarr; Colored QR</button>
+    <button type="button" class="tab" role="tab" aria-selected="false" aria-controls="panel-decode" data-tab="decode">2. Colored QR &rarr; Image</button>
+  </nav>
+
+  <!-- TAB 1: IMAGE -> 1-BIT -> 16 SPLIT -> 1 STACKED 16-COLOR QR -->
+  <section id="panel-encode" class="panel active" role="tabpanel">
+    <div id="encUploadCard" class="card">
+      <label class="drop" id="encDrop" for="encFile">
+        <strong>Upload, Drop, or Paste Any Image</strong>
+        <span>Auto-converts to 1-bit WebP, splits into 16 tiles, and stacks into 1 print-safe 16-color QR code</span>
+        <span class="btn primary">Select Image</span>
+      </label>
+      <input id="encFile" class="file-inp" type="file" accept="image/*">
+    </div>
+
+    <div id="encWork" class="hidden">
+      <div class="card">
+        <div class="row" style="margin-bottom:8px">
+          <div>
+            <strong class="mono" id="encSummary">Encoding...</strong>
+            <div class="meta mono" id="encMeta">Preparing 1-bit + 16-color QR</div>
+          </div>
+          <div class="row">
+            <span id="encBadge" class="pill warn">WORK</span>
+            <label class="btn sm" for="encFile">Replace Image</label>
+          </div>
+        </div>
+
+        <div class="grid2 stack-sm">
+          <div>
+            <div class="section-label">
+              <span>Stacked 16-Color QR (Default Download)</span>
+              <span class="mono" id="qrDimMeta"></span>
+            </div>
+            <div class="preview-box qr-bg">
+              <img id="qrPreview" alt="Stacked 16-color QR code with calibration bar">
+            </div>
+          </div>
+          <div>
+            <div class="section-label">
+              <span>1-Bit Encoded Image</span>
+              <span class="mono" id="imgDimMeta"></span>
+            </div>
+            <div class="preview-box">
+              <img id="bitPreview" alt="1-bit preview">
+              <button type="button" id="holdOrig" class="btn sm hold-btn">Hold Original</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="grid3" style="margin-top:12px">
+          <button type="button" id="btnDlQr" class="btn primary" disabled>Download Colored QR (.png)</button>
+          <button type="button" id="btnShareQr" class="btn" disabled>Share Colored QR</button>
+          <button type="button" id="btnTestDecode" class="btn" disabled>Verify in Decoder &rarr;</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="grid3">
+          <div class="field">
+            <label for="encPreset"><span>QR Capacity / Print Mode</span></label>
+            <select id="encPreset">
+              <option value="balanced" selected>Balanced Print-Safe (15% EC)</option>
+              <option value="durable">Bad Printer / Max EC (30% EC)</option>
+              <option value="detail">High Detail Digital (7% EC)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="encMode"><span>1-Bit Dither / Mode</span></label>
+            <select id="encMode">
+              <option value="otsu" selected>Otsu (Auto Text)</option>
+              <option value="threshold">Threshold</option>
+              <option value="atkinson">Atkinson</option>
+              <option value="bayer">Bayer 4x4</option>
+              <option value="floyd">Floyd-Steinberg</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="encLayout"><span>16-Tile Grid</span></label>
+            <select id="encLayout">
+              <option value="4x4" selected>4 x 4 (16 tiles)</option>
+              <option value="2x8">2 x 8 (16 tiles)</option>
+              <option value="8x2">8 x 2 (16 tiles)</option>
+              <option value="1x16">1 x 16 (Strips)</option>
+              <option value="16x1">16 x 1 (Columns)</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="grid2" style="margin-top:4px">
+          <div class="field">
+            <label for="encThresh">
+              <span>Threshold</span>
+              <span class="mono" id="encThreshVal">100 (Otsu Bias: -28)</span>
+            </label>
+            <input id="encThresh" type="range" min="0" max="255" step="1" value="100">
+          </div>
+          <div class="field">
+            <label for="encContrast">
+              <span>Contrast</span>
+              <span class="mono" id="encContrastVal">0.50</span>
+            </label>
+            <input id="encContrast" type="range" min="0.2" max="3.0" step="0.05" value="0.50">
+          </div>
+        </div>
+
+        <div class="row" style="margin-top:6px">
+          <label class="switch"><input id="encInvert" type="checkbox"><span>Invert 1-Bit Colors</span></label>
+          <span class="meta">Includes bottom 16-swatch CMYK auto-calibration bar</span>
+        </div>
+      </div>
+
+      <details class="drawer">
+        <summary>
+          <span>Inspect 16 Split Tiles &amp; CMYK Print-Safe Palette</span>
+          <span class="pill" id="tilesBadge">0 / 16</span>
+        </summary>
+        <div class="row" style="margin-top:10px">
+          <span class="meta">All 16 tiles are interleaved across 4 physical QR layers (4 tiles/layer).</span>
+          <button type="button" id="btnDlZip" class="btn sm" disabled>Download 16_parts.zip</button>
+        </div>
+        <div id="tilesGrid" class="tiles"></div>
+        <div class="section-label" style="margin-top:14px"><span>CMYK-Optimized Gray-Coded 16-Color Palette (&le; 220% Ink)</span></div>
+        <div id="paletteGrid" class="pal-grid"></div>
+      </details>
+    </div>
+  </section>
+
+  <!-- TAB 2: COLORED QR -> RECONSTRUCTED IMAGE -->
+  <section id="panel-decode" class="panel" role="tabpanel">
+    <div class="card">
+      <label class="drop" id="decDrop" for="decFile">
+        <strong>Upload, Drop, or Paste a 16-Color QR Code</strong>
+        <span>Reads the calibration bar, decodes all 4 CMYK layers via CIELAB &Delta;E, and stitches the 16 tiles back into your image</span>
+        <span class="btn primary">Select Colored QR Image</span>
+      </label>
+      <input id="decFile" class="file-inp" type="file" accept="image/*">
+    </div>
+
+    <div id="decResult" class="hidden">
+      <div class="card">
+        <div class="row" style="margin-bottom:10px">
+          <div>
+            <strong class="mono" id="decSummary">Decoded</strong>
+            <div class="meta mono" id="decMeta"></div>
+          </div>
+          <span id="decBadge" class="pill ok">16 / 16 TILES</span>
+        </div>
+
+        <div class="preview-box">
+          <img id="decImg" alt="Reconstructed 1-bit image">
+        </div>
+
+        <div class="grid3" style="margin-top:12px">
+          <button type="button" id="btnDlImg" class="btn primary" disabled>Download Image</button>
+          <button type="button" id="btnShareImg" class="btn" disabled>Share Image</button>
+          <button type="button" id="btnCopyUri" class="btn" disabled>Copy Data URI</button>
+        </div>
+      </div>
+
+      <details class="drawer">
+        <summary>
+          <span>Decoded QR Layers &amp; 16-Tile Recovery Map</span>
+          <span class="pill" id="decLayersBadge">4 / 4 Layers</span>
+        </summary>
+        <div id="decLayersList" class="layer-list"></div>
+        <div id="decTilesGrid" class="tiles"></div>
+      </details>
+    </div>
+  </section>
+
+  <footer class="site-footer">
+    <span>100% offline &amp; client-side — your images never leave your device.</span>
+    <span>
+      <a href="https://github.com/leo24pm/offline-qr-to-image" target="_blank" rel="noopener noreferrer">GitHub</a>
+      &middot;
+      <a href="https://github.com/leo24pm/offline-qr-to-image/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">MIT License</a>
+    </span>
+  </footer>
+</div>
+
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+<script src="engine.js"></script>
+<script>
+(function () {
+  'use strict';
+
+  const E = window.OfflineQRImage;
+  const $ = id => document.getElementById(id);
+
+  const State = {
+    mime: 'image/webp',
+    ext: 'webp',
+    activeTab: 'encode',
+    libsReady: false,
+    encJob: 0,
+    encDebounce: null,
+    origImg: null,
+    origUrl: '',
+    bitUrl: '',
+    qrBlob: null,
+    qrUrl: '',
+    parts: [],
+    decBlob: null,
+    decUrl: '',
+    decDataUri: '',
+    toastTimer: null,
+  };
+
+  function showErr(msg) {
+    $('errBarMsg').textContent = msg;
+    $('errBar').classList.add('show');
+  }
+  function toast(msg) {
+    const el = $('toast');
+    el.textContent = msg;
+    el.classList.add('show');
+    if (State.toastTimer) clearTimeout(State.toastTimer);
+    State.toastTimer = setTimeout(() => el.classList.remove('show'), 2300);
+  }
+  function fmtBytes(n) { return Number(n || 0).toLocaleString('en-US') + ' B'; }
+  function downloadBlob(blob, filename) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => { if (a.parentNode) a.parentNode.removeChild(a); URL.revokeObjectURL(url); }, 1500);
+  }
+  function shareBlob(blob, filename) {
+    try {
+      const f = new File([blob], filename, { type: blob.type || 'application/octet-stream' });
+      if (navigator.share && navigator.canShare && navigator.canShare({ files: [f] })) {
+        return navigator.share({ files: [f], title: filename }).catch(() => {});
+      }
+    } catch (_) {}
+    downloadBlob(blob, filename);
+    return Promise.resolve();
+  }
+
+  function switchTab(tabId) {
+    State.activeTab = tabId;
+    document.querySelectorAll('.tab').forEach(btn => {
+      const on = btn.getAttribute('data-tab') === tabId;
+      btn.classList.toggle('active', on);
+      btn.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+    ['encode', 'decode'].forEach(p => $('panel-' + p).classList.toggle('active', p === tabId));
+  }
+
+  function renderPaletteLegend() {
+    const grid = $('paletteGrid');
+    grid.innerHTML = '';
+    E.PALETTE_16.forEach((rgb, idx) => {
+      const hex = E.rgbToHex(rgb);
+      const bits = idx.toString(2).padStart(4, '0');
+      const div = document.createElement('div');
+      div.className = 'swatch';
+      div.innerHTML =
+        '<span class="swatch-box" style="background:' + hex + '"></span>' +
+        '<div><div><strong>' + (idx + 1) + '. ' + E.PALETTE_16_NAMES[idx] + '</strong></div>' +
+        '<div class="meta mono">' + bits + ' &bull; ' + hex + '</div></div>';
+      grid.appendChild(div);
+    });
+  }
+
+  function updateEncLabels() {
+    const mode = $('encMode').value;
+    const th = parseInt($('encThresh').value, 10);
+    const bias = th - 128;
+    const sign = bias >= 0 ? '+' : '';
+    $('encThreshVal').textContent = mode === 'otsu' ? (th + ' (Otsu Bias: ' + sign + bias + ')') : String(th);
+    $('encContrastVal').textContent = parseFloat($('encContrast').value).toFixed(2);
+  }
+
+  async function runEncodePipeline() {
+    if (!State.origImg) return;
+    if (!State.libsReady) {
+      const st = await E.loadLibraries();
+      State.libsReady = st.encOk && st.decOk;
+      if (!st.encOk) { showErr('QR encoder library offline. Connect once to load.'); return; }
+    }
+
+    const myJob = ++State.encJob;
+    const check = () => myJob === State.encJob;
+    const presetKey = $('encPreset').value;
+    const preset = E.PRESETS[presetKey] || E.PRESETS.balanced;
+    const layout = $('encLayout').value;
+    const opts = {
+      mode: $('encMode').value,
+      thresh: parseInt($('encThresh').value, 10) || 100,
+      contrast: parseFloat($('encContrast').value) || 0.50,
+      invert: $('encInvert').checked,
+    };
+
+    $('encBadge').textContent = 'WORK';
+    $('encBadge').className = 'pill warn';
+    $('encSummary').textContent = 'Converting to 1-bit & stacking 16-color QR...';
+    $('btnDlQr').disabled = true;
+    $('btnShareQr').disabled = true;
+    $('btnTestDecode').disabled = true;
+    $('btnDlZip').disabled = true;
+
+    try {
+      // Step 1: 1-Bit WebP auto-fit
+      const fit = await E.encodeFit1Bit(State.origImg, opts, preset.totalTarget, State.mime, check);
+      if (!fit || !check()) return;
+
+      if (State.bitUrl) URL.revokeObjectURL(State.bitUrl);
+      State.bitUrl = URL.createObjectURL(fit.blob);
+      $('bitPreview').src = State.bitUrl;
+      $('imgDimMeta').textContent = fit.canvas.width + '×' + fit.canvas.height + ' • ' + fmtBytes(fit.blob.size);
+
+      // Step 2: Split into 16 byte-fitted tiles
+      const parts = await E.splitCanvasInto16(fit.canvas, layout, preset.tileCap, State.mime, check);
+      if (!parts || !check()) return;
+      State.parts = parts;
+
+      // Render 16-tile inspector
+      const tGrid = $('tilesGrid');
+      tGrid.innerHTML = '';
+      let tileTotal = 0;
+      parts.forEach((p, i) => {
+        tileTotal += p.size;
+        const u = URL.createObjectURL(p.blob);
+        const card = document.createElement('div');
+        card.className = 'tile';
+        card.innerHTML =
+          '<div class="row"><strong class="mono">#' + (i + 1) + '</strong><span class="pill ' + (p.ok ? 'ok' : 'warn') + '">' + p.size + ' B</span></div>' +
+          '<div class="tile-img"><img src="' + u + '" alt="Tile ' + (i + 1) + '"></div>';
+        tGrid.appendChild(card);
+      });
+      $('tilesBadge').textContent = '16 / 16 • ' + fmtBytes(tileTotal);
+      $('btnDlZip').disabled = false;
+
+      // Step 3: Pack 16 tiles into 1 Stacked 16-Color QR Code + Calibration Bar
+      const qr = await E.encodeStackedColorQr(parts, layout, State.mime, preset.ec);
+      if (!check()) return;
+
+      if (State.qrUrl) URL.revokeObjectURL(State.qrUrl);
+      State.qrBlob = qr.blob;
+      State.qrUrl = URL.createObjectURL(qr.blob);
+      $('qrPreview').src = State.qrUrl;
+      $('qrDimMeta').textContent = 'V' + qr.version + '-' + qr.ec + ' (' + qr.gridSize + '×' + qr.gridSize + ') • ' + qr.pxW + '×' + qr.pxH + 'px';
+
+      $('encSummary').textContent = '1 Stacked 16-Color QR Ready (' + fmtBytes(qr.totalPayloadBytes) + ' packed)';
+      $('encMeta').textContent = 'Layout ' + layout + ' • 4 CMYK Layers (' + qr.layerSizes.join(' / ') + ' B) • ' + preset.label;
+      $('encBadge').textContent = 'READY';
+      $('encBadge').className = 'pill ok';
+      $('btnDlQr').disabled = false;
+      $('btnShareQr').disabled = false;
+      $('btnTestDecode').disabled = false;
+    } catch (err) {
+      $('encBadge').textContent = 'ERR';
+      $('encBadge').className = 'pill err';
+      $('encSummary').textContent = 'Encode failed';
+      $('encMeta').textContent = err.message || String(err);
+      showErr('Encode Error: ' + (err.message || err));
+    }
+  }
+
+  async function runDecodeFromImg(imgEl) {
+    if (!State.libsReady) {
+      const st = await E.loadLibraries();
+      State.libsReady = st.encOk && st.decOk;
+      if (!st.decOk) { showErr('QR decoder library (jsQR) offline.'); return; }
+    }
+
+    $('decResult').classList.remove('hidden');
+    $('decBadge').textContent = 'DECODING...';
+    $('decBadge').className = 'pill warn';
+    $('decSummary').textContent = 'Reading calibration bar & decoding 4 CMYK layers...';
+    $('decMeta').textContent = '';
+    $('btnDlImg').disabled = true;
+    $('btnShareImg').disabled = true;
+    $('btnCopyUri').disabled = true;
+
+    try {
+      const res = await E.decodeStackedColorQr(imgEl, State.mime);
+      if (State.decUrl) URL.revokeObjectURL(State.decUrl);
+      State.decBlob = res.imageBlob;
+      State.decUrl = URL.createObjectURL(res.imageBlob);
+      State.decDataUri = await E.blobToDataUrl(res.imageBlob);
+
+      $('decImg').src = State.decUrl;
+      $('decSummary').textContent = 'Image Reconstructed (' + res.width + '×' + res.height + ' • ' + fmtBytes(res.imageBlob.size) + ')';
+      $('decMeta').textContent = res.method + ' • QR V' + res.version + ' (' + res.gridSize + '×' + res.gridSize + ') • Layout ' + res.layout + ' • ΔE ' + res.meanErr.toFixed(1);
+      $('decBadge').textContent = res.recoveredTiles + ' / 16 TILES';
+      $('decBadge').className = 'pill ' + (res.recoveredTiles === 16 ? 'ok' : 'warn');
+      $('decLayersBadge').textContent = res.decodedLayers + ' / 4 Layers';
+
+      const lList = $('decLayersList');
+      lList.innerHTML = '';
+      res.layerResults.forEach(lr => {
+        const div = document.createElement('div');
+        div.className = 'layer-item';
+        div.innerHTML =
+          '<span><strong style="color:' + lr.hex + '">&bull;</strong> ' + lr.name + '</span>' +
+          '<span class="pill ' + (lr.ok ? 'ok' : 'err') + '">' + (lr.ok ? (lr.tileCount + ' tiles • ' + lr.bytes + ' B') : 'FAILED') + '</span>';
+        lList.appendChild(div);
+      });
+
+      const dtGrid = $('decTilesGrid');
+      dtGrid.innerHTML = '';
+      res.tileBlobs.forEach((tb, idx) => {
+        const card = document.createElement('div');
+        card.className = 'tile';
+        if (tb) {
+          const u = URL.createObjectURL(tb);
+          card.innerHTML =
+            '<div class="row"><strong class="mono">#' + (idx + 1) + '</strong><span class="pill ok">' + tb.size + ' B</span></div>' +
+            '<div class="tile-img"><img src="' + u + '" alt="Decoded tile ' + (idx + 1) + '"></div>';
+        } else {
+          card.innerHTML =
+            '<div class="row"><strong class="mono">#' + (idx + 1) + '</strong><span class="pill err">MISS</span></div>' +
+            '<div class="tile-img"><span class="meta">Missing</span></div>';
+        }
+        dtGrid.appendChild(card);
+      });
+
+      $('btnDlImg').disabled = false;
+      $('btnShareImg').disabled = false;
+      $('btnCopyUri').disabled = false;
+      toast('Decoded ' + res.recoveredTiles + '/16 tiles (' + res.method + ')');
+    } catch (err) {
+      $('decBadge').textContent = 'FAILED';
+      $('decBadge').className = 'pill err';
+      $('decSummary').textContent = 'Could not decode colored QR';
+      $('decMeta').textContent = err.message || String(err);
+      showErr('Decode Error: ' + (err.message || err));
+    }
+  }
+
+  function handleEncodeFile(file) {
+    if (!file) return;
+    E.loadImageFromFile(file).then(res => {
+      State.origImg = res.img;
+      State.origUrl = res.url;
+      $('encUploadCard').classList.add('hidden');
+      $('encWork').classList.remove('hidden');
+      switchTab('encode');
+      runEncodePipeline();
+    }).catch(err => showErr('Upload Error: ' + (err.message || err)));
+  }
+
+  function handleDecodeFile(file) {
+    if (!file) return;
+    E.loadImageFromFile(file).then(res => {
+      switchTab('decode');
+      runDecodeFromImg(res.img);
+    }).catch(err => showErr('Decode Upload Error: ' + (err.message || err)));
+  }
+
+  function bindDropZone(el, handler) {
+    ['dragenter', 'dragover'].forEach(ev => el.addEventListener(ev, e => { e.preventDefault(); el.classList.add('dragover'); }));
+    ['dragleave', 'drop'].forEach(ev => el.addEventListener(ev, e => { e.preventDefault(); el.classList.remove('dragover'); }));
+    el.addEventListener('drop', e => {
+      const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+      if (f) handler(f);
+    });
+  }
+
+  function bindEvents() {
+    $('errBarClose').addEventListener('click', () => $('errBar').classList.remove('show'));
+    document.querySelectorAll('.tab').forEach(btn => {
+      btn.addEventListener('click', () => switchTab(btn.getAttribute('data-tab')));
+    });
+
+    $('encFile').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; handleEncodeFile(f); });
+    $('decFile').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; handleDecodeFile(f); });
+    bindDropZone($('encDrop'), handleEncodeFile);
+    bindDropZone($('decDrop'), handleDecodeFile);
+
+    window.addEventListener('paste', e => {
+      const items = e.clipboardData && e.clipboardData.items;
+      if (!items) return;
+      for (let i = 0; i < items.length; i++) {
+        if (items[i].type && items[i].type.indexOf('image/') === 0) {
+          const f = items[i].getAsFile();
+          if (f) {
+            if (State.activeTab === 'decode') handleDecodeFile(f);
+            else handleEncodeFile(f);
+            toast('Pasted image from clipboard');
+            break;
+          }
+        }
+      }
+    });
+
+    function scheduleEncode() {
+      updateEncLabels();
+      if (State.encDebounce) clearTimeout(State.encDebounce);
+      State.encDebounce = setTimeout(runEncodePipeline, 90);
+    }
+    ['encThresh', 'encContrast'].forEach(id => $(id).addEventListener('input', scheduleEncode));
+    ['encPreset', 'encMode', 'encLayout', 'encInvert'].forEach(id => {
+      $(id).addEventListener('change', () => { updateEncLabels(); runEncodePipeline(); });
+    });
+
+    const holdBtn = $('holdOrig');
+    const showOrig = () => { if (State.origUrl) $('bitPreview').src = State.origUrl; };
+    const showBit = () => { if (State.bitUrl) $('bitPreview').src = State.bitUrl; };
+    holdBtn.addEventListener('pointerdown', showOrig);
+    holdBtn.addEventListener('pointerup', showBit);
+    holdBtn.addEventListener('pointerleave', showBit);
+    holdBtn.addEventListener('pointercancel', showBit);
+
+    $('btnDlQr').addEventListener('click', () => {
+      if (State.qrBlob) { downloadBlob(State.qrBlob, 'offline_16color_qr.png'); toast('Downloaded offline_16color_qr.png'); }
+    });
+    $('btnShareQr').addEventListener('click', () => {
+      if (State.qrBlob) shareBlob(State.qrBlob, 'offline_16color_qr.png');
+    });
+    $('btnTestDecode').addEventListener('click', () => {
+      if (!State.qrUrl) return;
+      E.loadImageFromSrc(State.qrUrl).then(img => {
+        switchTab('decode');
+        runDecodeFromImg(img);
+      });
+    });
+    $('btnDlZip').addEventListener('click', () => {
+      if (!State.parts.length) return;
+      const entries = State.parts.map((p, i) => ({ name: (i + 1) + '.' + State.ext, data: p.bytes }));
+      downloadBlob(E.Zip.build(entries), '16_parts.zip');
+      toast('Downloaded 16_parts.zip');
+    });
+
+    $('btnDlImg').addEventListener('click', () => {
+      if (State.decBlob) { downloadBlob(State.decBlob, 'decoded_image.' + State.ext); toast('Downloaded decoded_image.' + State.ext); }
+    });
+    $('btnShareImg').addEventListener('click', () => {
+      if (State.decBlob) shareBlob(State.decBlob, 'decoded_image.' + State.ext);
+    });
+    $('btnCopyUri').addEventListener('click', () => {
+      if (!State.decDataUri) return;
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(State.decDataUri).then(() => toast('Copied Data URI')).catch(() => showErr('Clipboard blocked'));
+      }
+    });
+  }
+
+  function init() {
+    const hasWebP = E.detectWebP();
+    State.mime = hasWebP ? 'image/webp' : 'image/png';
+    State.ext = hasWebP ? 'webp' : 'png';
+    $('fmtBadge').textContent = hasWebP ? 'WEBP' : 'PNG FALLBACK';
+    $('fmtBadge').className = 'pill ' + (hasWebP ? 'ok' : 'warn');
+    $('btnDlImg').textContent = 'Download Image (.' + State.ext + ')';
+
+    renderPaletteLegend();
+    updateEncLabels();
+    bindEvents();
+
+    E.loadLibraries().then(st => {
+      State.libsReady = st.encOk && st.decOk;
+      if (State.libsReady) {
+        $('libBadge').textContent = 'Engines: Ready';
+        $('libBadge').className = 'pill ok';
+      } else {
+        $('libBadge').textContent = 'Engines: Offline';
+        $('libBadge').className = 'pill err';
+      }
+    });
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
+  else init();
+})();
+</script>
+</body>
+</html>

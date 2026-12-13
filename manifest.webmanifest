@@ -1,0 +1,17 @@
+{
+  "name": "Offline QR to Image",
+  "short_name": "QR to Image",
+  "description": "Convert any image to 1-bit WebP, split into 16 tiles, pack into a single print-safe 16-color QR code, and decode colored QR codes back into images — 100% offline in your browser.",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#0b0f17",
+  "theme_color": "#0b0f17",
+  "icons": [
+    {
+      "src": "favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

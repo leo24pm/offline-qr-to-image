@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://leo24pm.github.io/offline-qr-to-image/sitemap.xml
