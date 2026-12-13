@@ -69,9 +69,9 @@
   const MAX_LAYER_BYTES = { L: 2944, M: 2322, Q: 1656, H: 1266 };
 
   const PRESETS = {
-    detail:   { label: 'Max Detail Full V40 (7% EC • 11.7 KB)',   ec: 'L', totalTarget: 11740 },
-    balanced: { label: 'Balanced Print-Safe (15% EC • 9.2 KB)',   ec: 'M', totalTarget: 9250 },
-    durable:  { label: 'Bad Printer / Max EC (30% EC • 5.0 KB)',  ec: 'H', totalTarget: 5030 },
+    balanced: { label: '14,976 B • Balanced Print-Safe (15% EC)', ec: 'M', totalTarget: 14976 },
+    detail:   { label: '14,976 B • Larger Modules (7% EC)',       ec: 'L', totalTarget: 14976 },
+    single:   { label: '11,740 B • Single 16-Color QR (7% EC)',   ec: 'L', totalTarget: 11740 },
   };
 
   function clamp(v, lo, hi) { return v < lo ? lo : (v > hi ? hi : v); }
@@ -651,22 +651,22 @@
     return { mat, n, version: Math.floor((n - 21) / 4) + 1 };
   }
 
-  // ---- SINGLE-STREAM 4-LAYER PACKER / UNPACKER ('OS' = Offline Stream) ----
-  // Slices 1 whole 1-bit WebP byte stream across all 4 physical QR layers (only 6B header/layer!).
-  // Zero duplicate WebP headers -> ~25-35% sharper image than 16 separate WebP tiles.
-  function packStreamLayers(rawBytes, mime) {
+  // ---- SINGLE-STREAM 4- OR 8-LAYER PACKER / UNPACKER ('OS' = Offline Stream) ----
+  // Slices 1 whole 1-bit WebP byte stream across 4 layers (1 QR) or 8 layers (2 side-by-side QRs in 1 PNG).
+  // Only 6B header per layer -> full 14,976 B budget with zero duplicate WebP headers!
+  function packStreamLayers(rawBytes, mime, totalChunks) {
     const isPng = mime === 'image/png' ? 1 : 0;
     const total = rawBytes.length;
     const packets = [];
-    for (let l = 0; l < 4; l++) {
-      const start = Math.floor((l * total) / 4);
-      const end = Math.floor(((l + 1) * total) / 4);
+    for (let l = 0; l < totalChunks; l++) {
+      const start = Math.floor((l * total) / totalChunks);
+      const end = Math.floor(((l + 1) * total) / totalChunks);
       const chunk = rawBytes.subarray(start, end);
       const out = new Uint8Array(6 + chunk.length);
       out[0] = 0x4F; // 'O'
       out[1] = 0x53; // 'S'
-      out[2] = isPng | ((l & 0x03) << 4);
-      out[3] = 4;
+      out[2] = isPng | ((l & 0x07) << 4);
+      out[3] = totalChunks & 0xFF;
       out[4] = (chunk.length >> 8) & 0xFF;
       out[5] = chunk.length & 0xFF;
       out.set(chunk, 6);
@@ -680,39 +680,20 @@
     if (rawBytes[0] !== 0x4F || rawBytes[1] !== 0x53) return null;
     const flags = rawBytes[2];
     const isPng = flags & 1;
-    const chunkIdx = (flags >> 4) & 0x03;
+    const chunkIdx = (flags >> 4) & 0x07;
     const totalChunks = rawBytes[3];
     const len = (rawBytes[4] << 8) | rawBytes[5];
-    if (totalChunks !== 4 || 6 + len > rawBytes.length) return null;
+    if ((totalChunks !== 4 && totalChunks !== 8) || chunkIdx >= totalChunks || 6 + len > rawBytes.length) return null;
     return {
       isStream: true,
       chunkIdx,
+      totalChunks,
       mime: isPng ? 'image/png' : 'image/webp',
       bytes: new Uint8Array(rawBytes.slice(6, 6 + len)),
     };
   }
 
-  // ---- STACK FULL 1-BIT WEBP INTO 1 PRINT-SAFE 16-COLOR QR CODE ----
-  async function encodeStackedColorQr(imageBlob, mime, ecLevel) {
-    if (!imageBlob) throw new Error('Expected encoded 1-bit image blob');
-    const ec = ['L', 'M', 'Q', 'H'].includes(ecLevel) ? ecLevel : 'L';
-    const maxLayer = MAX_LAYER_BYTES[ec];
-    const rawBytes = await blobToBytes(imageBlob);
-    if (rawBytes.length > (maxLayer - 6) * 4) {
-      throw new Error('Image (' + rawBytes.length + ' B) exceeds QR V40-' + ec + ' capacity (' + ((maxLayer - 6) * 4) + ' B)');
-    }
-
-    const layerPackets = packStreamLayers(rawBytes, mime);
-
-    // Find shared QR version across all 4 physical layers
-    let maxVersion = 1;
-    for (let l = 0; l < 4; l++) {
-      const { version } = makeBinaryQrMatrix(layerPackets[l], 0, ec);
-      if (version > maxVersion) maxVersion = version;
-    }
-
-    const matrices = layerPackets.map(pkt => makeBinaryQrMatrix(pkt, maxVersion, ec).mat);
-    const n = 21 + 4 * (maxVersion - 1);
+  function drawColorQrPanel(ctx, matrices, n, originX, originY, boxSize) {
     const indices = new Uint8Array(n * n);
     for (let i = 0; i < n * n; i++) {
       let idx = 0;
@@ -721,13 +702,64 @@
       }
       indices[i] = idx;
     }
-
     const { mask: structMask, bits: structBits } = structuralMaskAndBits(n);
+    for (let r = 0; r < n; r++) {
+      for (let c = 0; c < n; c++) {
+        const i = r * n + c;
+        const rgb = structMask[i] ? (structBits[i] ? [0, 0, 0] : [255, 255, 255]) : PALETTE_16[indices[i]];
+        ctx.fillStyle = `rgb(${rgb[0]},${rgb[1]},${rgb[2]})`;
+        ctx.fillRect(originX + c * boxSize, originY + r * boxSize, boxSize, boxSize);
+      }
+    }
+    // 16-swatch Auto-Calibration Bar below this QR panel
+    const barW = n * boxSize;
+    const barY = Math.round(originY + (n + CAL_GAP_MOD) * boxSize);
+    const barH = Math.round(CAL_H_MOD * boxSize);
+    for (let k = 0; k < 16; k++) {
+      const sx0 = originX + Math.round((k * barW) / 16);
+      const sx1 = originX + Math.round(((k + 1) * barW) / 16);
+      const rgb = PALETTE_16[k];
+      ctx.fillStyle = `rgb(${rgb[0]},${rgb[1]},${rgb[2]})`;
+      ctx.fillRect(sx0, barY, Math.max(1, sx1 - sx0), barH);
+    }
+  }
 
-    // Choose crisp boxSize so the final PNG is ~1100-1400 px wide (high-res for printing & screens)
+  // ---- STACK FULL 1-BIT WEBP INTO 1 SINGLE PNG (1 QR up to 11.7KB, or Dual-Stack 16-Color QR Card for 14,976 B) ----
+  async function encodeStackedColorQr(imageBlob, mime, ecLevel) {
+    if (!imageBlob) throw new Error('Expected encoded 1-bit image blob');
+    const ec = ['L', 'M', 'Q', 'H'].includes(ecLevel) ? ecLevel : 'M';
+    const maxLayer = MAX_LAYER_BYTES[ec];
+    const rawBytes = await blobToBytes(imageBlob);
+
+    const singleCap = (maxLayer - 6) * 4;
+    const dualCap = (maxLayer - 6) * 8;
+    const panelCount = rawBytes.length <= singleCap ? 1 : 2;
+    if (rawBytes.length > dualCap) {
+      throw new Error('Image (' + rawBytes.length + ' B) exceeds Dual 16-Color QR V40-' + ec + ' capacity (' + dualCap + ' B)');
+    }
+
+    const totalChunks = panelCount * 4;
+    const layerPackets = packStreamLayers(rawBytes, mime, totalChunks);
+
+    // Find shared QR version across all layers
+    let maxVersion = 1;
+    for (let l = 0; l < totalChunks; l++) {
+      const { version } = makeBinaryQrMatrix(layerPackets[l], 0, ec);
+      if (version > maxVersion) maxVersion = version;
+    }
+
+    const matrices = layerPackets.map(pkt => makeBinaryQrMatrix(pkt, maxVersion, ec).mat);
+    const n = 21 + 4 * (maxVersion - 1);
+
     const border = 4;
-    const boxSize = Math.max(6, Math.min(14, Math.round(1150 / (n + 2 * border))));
-    const totalW = (n + 2 * border) * boxSize;
+    const gap = 4;
+    const boxSize = panelCount === 1
+      ? Math.max(6, Math.min(14, Math.round(1150 / (n + 2 * border))))
+      : Math.max(6, Math.min(10, Math.round(920 / (n + 2 * border))));
+
+    const totalW = panelCount === 1
+      ? (n + 2 * border) * boxSize
+      : (2 * n + 2 * border + gap) * boxSize;
     const totalH = Math.round((n + border + CAL_BOTTOM_BORDER) * boxSize);
 
     const canvas = document.createElement('canvas');
@@ -737,41 +769,22 @@
     ctx.fillStyle = '#FFFFFF';
     ctx.fillRect(0, 0, totalW, totalH);
 
-    // Render 16-color QR grid (Pure B&W structural patterns + Gray-coded CMYK data modules)
-    for (let r = 0; r < n; r++) {
-      for (let c = 0; c < n; c++) {
-        const i = r * n + c;
-        const rgb = structMask[i] ? (structBits[i] ? [0, 0, 0] : [255, 255, 255]) : PALETTE_16[indices[i]];
-        ctx.fillStyle = `rgb(${rgb[0]},${rgb[1]},${rgb[2]})`;
-        ctx.fillRect((border + c) * boxSize, (border + r) * boxSize, boxSize, boxSize);
-      }
-    }
-
-    // Render 16-swatch Auto-Calibration Bar below the QR square
-    const barX = border * boxSize;
-    const barW = n * boxSize;
-    const barY = Math.round((border + n + CAL_GAP_MOD) * boxSize);
-    const barH = Math.round(CAL_H_MOD * boxSize);
-    for (let k = 0; k < 16; k++) {
-      const sx0 = barX + Math.round((k * barW) / 16);
-      const sx1 = barX + Math.round(((k + 1) * barW) / 16);
-      const rgb = PALETTE_16[k];
-      ctx.fillStyle = `rgb(${rgb[0]},${rgb[1]},${rgb[2]})`;
-      ctx.fillRect(sx0, barY, Math.max(1, sx1 - sx0), barH);
+    drawColorQrPanel(ctx, matrices.slice(0, 4), n, border * boxSize, border * boxSize, boxSize);
+    if (panelCount === 2) {
+      drawColorQrPanel(ctx, matrices.slice(4, 8), n, (border + n + gap) * boxSize, border * boxSize, boxSize);
     }
 
     const blob = await canvasToBlob(canvas, 'image/png', 1);
-    const totalPayloadBytes = rawBytes.length;
-
     return {
       blob,
       canvas,
+      panelCount,
       version: maxVersion,
       gridSize: n,
       ec,
       pxW: totalW,
       pxH: totalH,
-      totalPayloadBytes,
+      totalPayloadBytes: rawBytes.length,
       layerSizes: layerPackets.map(p => p.length),
     };
   }
@@ -1064,17 +1077,38 @@
     return { canvas: c, blob, width: c.width, height: c.height };
   }
 
-  async function decodeStackedColorQr(imgEl, outputMime) {
-    const w = imgEl.naturalWidth || imgEl.width;
-    const h = imgEl.naturalHeight || imgEl.height;
-    const canvas = document.createElement('canvas');
-    canvas.width = w; canvas.height = h;
-    const ctx = canvas.getContext('2d', { willReadFrequently: true });
-    ctx.drawImage(imgEl, 0, 0);
-    const fullData = ctx.getImageData(0, 0, w, h);
+  function findBoundingBox(imageData) {
+    const { data, width: w, height: h } = imageData;
+    const cPts = [[2, 2], [w - 3, 2], [2, h - 3], [w - 3, h - 3]];
+    const bgMins = cPts.map(([cx, cy]) => {
+      const p = (clamp(cy, 0, h - 1) * w + clamp(cx, 0, w - 1)) * 4;
+      return Math.min(data[p], data[p + 1], data[p + 2]);
+    });
+    const bgThresh = Math.max(120, medianOf(bgMins) - 28);
+    let minX = w, minY = h, maxX = -1, maxY = -1;
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const p = (y * w + x) * 4;
+        if (Math.min(data[p], data[p + 1], data[p + 2]) < bgThresh) {
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+        }
+      }
+    }
+    if (maxX < minX || maxY < minY) return null;
+    return { x: minX, y: minY, w: maxX - minX + 1, h: maxY - minY + 1 };
+  }
+
+  function decodeSinglePanelFromCtx(ctx, fullW, fullH, regX, regW, outputMime) {
+    const sliceData = ctx.getImageData(regX, 0, regW, fullH);
+    const alignedLocal = cropAlignedQr(sliceData);
+    const aligned = alignedLocal
+      ? { x: regX + alignedLocal.x, y: alignedLocal.y, w: alignedLocal.w, h: alignedLocal.h, hasCalBar: alignedLocal.hasCalBar }
+      : null;
 
     const attempts = [];
-    const aligned = cropAlignedQr(fullData);
     if (aligned) {
       const sub = ctx.getImageData(aligned.x, aligned.y, aligned.w, aligned.h);
       if (aligned.hasCalBar) {
@@ -1083,7 +1117,7 @@
       attempts.push({ name: 'Direct Aligned (CIELAB)', img: sub, wb: false, qrRect: aligned, useCal: false });
       attempts.push({ name: 'White-Balanced (CIELAB)', img: sub, wb: true, qrRect: aligned, useCal: false });
     }
-    attempts.push({ name: 'Full Frame (CIELAB)', img: fullData, wb: true, qrRect: null, useCal: false });
+    attempts.push({ name: 'Full Frame (CIELAB)', img: sliceData, wb: true, qrRect: null, useCal: false });
 
     let bestScore = -1e9;
     let best = null;
@@ -1100,15 +1134,16 @@
       }
 
       for (const n of candidateNs) {
-        const measuredPal = att.useCal ? sampleCalibrationBar(ctx, w, h, att.qrRect, n) : null;
+        const measuredPal = att.useCal ? sampleCalibrationBar(ctx, fullW, fullH, att.qrRect, n) : null;
         if (att.useCal && !measuredPal) continue;
 
         const { indices, meanErr, finderScore } = sampleAndClassify(att.img, n, att.wb, measuredPal);
         if (finderScore < 0.68 && best) continue;
 
         const tileBlobs = new Array(16).fill(null);
-        const streamChunks = new Array(4).fill(null);
+        const streamChunks = {};
         let isStreamMode = false;
+        let expectedTotalChunks = 4;
         const layerResults = [];
         let decodedLayers = 0;
         let recoveredTiles = 0;
@@ -1125,8 +1160,9 @@
             isStreamMode = true;
             decodedLayers++;
             detectedMime = streamParsed.mime;
+            expectedTotalChunks = streamParsed.totalChunks;
             streamChunks[streamParsed.chunkIdx] = streamParsed.bytes;
-            layerResults.push({ name: meta.name, hex: meta.hex, ok: true, tileCount: 4, bytes: dec.bytes.length });
+            layerResults.push({ name: meta.name, hex: meta.hex, ok: true, tileCount: 4, bytes: dec.bytes.length, chunkIdx: streamParsed.chunkIdx });
             continue;
           }
           const tileParsed = dec.ok ? unpackLayerBinary(dec.bytes) : null;
@@ -1146,8 +1182,7 @@
           }
         }
 
-        const streamComplete = isStreamMode && streamChunks.every(Boolean);
-        const effectiveUnits = isStreamMode ? (streamComplete ? 16 : 0) : recoveredTiles;
+        const effectiveUnits = isStreamMode ? (decodedLayers * 4) : recoveredTiles;
         const score = decodedLayers * 30 + effectiveUnits * 5 + finderScore * 15 - meanErr * 0.4;
         if (score > bestScore) {
           bestScore = score;
@@ -1158,36 +1193,115 @@
             decodedLayers,
             recoveredTiles: effectiveUnits,
             isStreamMode,
+            expectedTotalChunks,
             streamChunks,
             layout: isStreamMode ? 'Full Stream' : detectedLayout,
             mime: detectedMime,
             meanErr,
             tileBlobs,
             layerResults,
+            aligned,
           };
         }
 
-        if (decodedLayers === 4 && effectiveUnits === 16 && meanErr < 15) {
-          break;
+        if (decodedLayers === 4 && meanErr < 15) break;
+      }
+      if (best && best.decodedLayers === 4 && best.meanErr < 15) break;
+    }
+    return best;
+  }
+
+  async function decodeStackedColorQr(imgEl, outputMime) {
+    const w = imgEl.naturalWidth || imgEl.width;
+    const h = imgEl.naturalHeight || imgEl.height;
+    const canvas = document.createElement('canvas');
+    canvas.width = w; canvas.height = h;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(imgEl, 0, 0);
+    const fullData = ctx.getImageData(0, 0, w, h);
+    const bbox = findBoundingBox(fullData);
+
+    // Detect Dual-Stack 16-Color QR Card (2 side-by-side panels, width/height >= 1.55)
+    if (bbox && (bbox.w / Math.max(1, bbox.h)) >= 1.55) {
+      const midX = Math.floor(bbox.x + bbox.w / 2);
+      const leftBest = decodeSinglePanelFromCtx(ctx, w, h, 0, midX, outputMime);
+      const rightBest = decodeSinglePanelFromCtx(ctx, w, h, midX, w - midX, outputMime);
+
+      const allChunks = new Array(8).fill(null);
+      const allLayers = [];
+      let totalDecoded = 0;
+      let mime = outputMime;
+      if (leftBest && leftBest.isStreamMode) {
+        mime = leftBest.mime;
+        Object.keys(leftBest.streamChunks).forEach(k => { allChunks[parseInt(k, 10)] = leftBest.streamChunks[k]; });
+        totalDecoded += leftBest.decodedLayers;
+        leftBest.layerResults.forEach((lr, i) => allLayers.push({ ...lr, name: 'QR A • ' + lr.name }));
+      }
+      if (rightBest && rightBest.isStreamMode) {
+        mime = rightBest.mime;
+        Object.keys(rightBest.streamChunks).forEach(k => { allChunks[parseInt(k, 10)] = rightBest.streamChunks[k]; });
+        totalDecoded += rightBest.decodedLayers;
+        rightBest.layerResults.forEach((lr, i) => allLayers.push({ ...lr, name: 'QR B • ' + lr.name }));
+      }
+
+      if (allChunks.every(Boolean)) {
+        const totalLen = allChunks.reduce((s, c) => s + c.length, 0);
+        const fullBytes = new Uint8Array(totalLen);
+        let off = 0;
+        for (let i = 0; i < 8; i++) { fullBytes.set(allChunks[i], off); off += allChunks[i].length; }
+        const blob = new Blob([fullBytes], { type: mime });
+        const u = URL.createObjectURL(blob);
+        let imgW = 0, imgH = 0;
+        try {
+          const decImg = await loadImageFromSrc(u);
+          imgW = decImg.naturalWidth || decImg.width;
+          imgH = decImg.naturalHeight || decImg.height;
+        } finally {
+          URL.revokeObjectURL(u);
         }
+        const avgErr = ((leftBest ? leftBest.meanErr : 0) + (rightBest ? rightBest.meanErr : 0)) * 0.5;
+        return {
+          method: (leftBest ? leftBest.method : 'Calibrated Bar (CIELAB)'),
+          gridSize: leftBest ? leftBest.gridSize : 0,
+          version: leftBest ? leftBest.version : 0,
+          panelCount: 2,
+          decodedLayers: totalDecoded,
+          totalLayers: 8,
+          recoveredTiles: 16,
+          isStreamMode: true,
+          layout: 'Dual-QR Full Stream',
+          mime,
+          meanErr: avgErr,
+          tileBlobs: new Array(16).fill(null),
+          layerResults: allLayers,
+          imageBlob: blob,
+          imageCanvas: null,
+          width: imgW,
+          height: imgH,
+        };
       }
-      if (best && best.decodedLayers === 4 && best.recoveredTiles === 16 && best.meanErr < 15) {
-        break;
-      }
+      throw new Error('Dual-QR decode incomplete (' + totalDecoded + '/8 layers recovered). Ensure both 16-color QR panels and calibration bars are sharp and fully visible.');
     }
 
+    // Single 16-Color QR Panel (4 layers)
+    const best = decodeSinglePanelFromCtx(ctx, w, h, 0, w, outputMime);
     if (!best || best.recoveredTiles === 0) {
       const diag = best
-        ? (' [diag: ' + w + 'x' + h + ', method=' + best.method + ', n=' + best.gridSize + ', layers=' + best.decodedLayers + '/4, err=' + best.meanErr.toFixed(1) + ', cal=' + (aligned ? aligned.hasCalBar : 'none') + ']')
-        : (' [diag: ' + w + 'x' + h + ', aligned=' + (aligned ? (aligned.w + 'x' + aligned.h + ' cal=' + aligned.hasCalBar) : 'null') + ']');
+        ? (' [diag: ' + w + 'x' + h + ', method=' + best.method + ', n=' + best.gridSize + ', layers=' + best.decodedLayers + '/4, err=' + best.meanErr.toFixed(1) + ']')
+        : (' [diag: ' + w + 'x' + h + ']');
       throw new Error('Could not decode any image layers from this QR code. Ensure the full 16-color QR (and bottom calibration bar) is clearly visible.' + diag);
     }
 
     if (best.isStreamMode) {
-      const totalLen = best.streamChunks.reduce((s, c) => s + c.length, 0);
+      const chunks = [];
+      for (let i = 0; i < 4; i++) {
+        if (!best.streamChunks[i]) throw new Error('Incomplete single-QR stream (' + best.decodedLayers + '/4 layers decoded).');
+        chunks.push(best.streamChunks[i]);
+      }
+      const totalLen = chunks.reduce((s, c) => s + c.length, 0);
       const fullBytes = new Uint8Array(totalLen);
       let off = 0;
-      for (let i = 0; i < 4; i++) { fullBytes.set(best.streamChunks[i], off); off += best.streamChunks[i].length; }
+      for (let i = 0; i < 4; i++) { fullBytes.set(chunks[i], off); off += chunks[i].length; }
       const blob = new Blob([fullBytes], { type: best.mime });
       const u = URL.createObjectURL(blob);
       let imgW = 0, imgH = 0;
@@ -1200,6 +1314,8 @@
       }
       return {
         ...best,
+        panelCount: 1,
+        totalLayers: 4,
         imageBlob: blob,
         imageCanvas: null,
         width: imgW,
@@ -1210,6 +1326,8 @@
     const stitched = await stitchTilesToImage(best.tileBlobs, best.layout, outputMime);
     return {
       ...best,
+      panelCount: 1,
+      totalLayers: 4,
       imageBlob: stitched.blob,
       imageCanvas: stitched.canvas,
       width: stitched.width,

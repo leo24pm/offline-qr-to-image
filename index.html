@@ -204,9 +204,9 @@ footer.site-footer a:hover{text-decoration:underline}
           <div class="field">
             <label for="encPreset"><span>QR Capacity / Print Mode</span></label>
             <select id="encPreset">
-              <option value="detail" selected>Max Detail Full V40 (7% EC &bull; 11.7 KB)</option>
-              <option value="balanced">Balanced Print-Safe (15% EC &bull; 9.2 KB)</option>
-              <option value="durable">Bad Printer / Max EC (30% EC &bull; 5.0 KB)</option>
+              <option value="balanced" selected>14,976 B &bull; Balanced Print-Safe (15% EC)</option>
+              <option value="detail">14,976 B &bull; Larger Modules (7% EC)</option>
+              <option value="single">11,740 B &bull; Single 16-Color QR (7% EC)</option>
             </select>
           </div>
           <div class="field">
@@ -429,7 +429,7 @@ footer.site-footer a:hover{text-decoration:underline}
     const myJob = ++State.encJob;
     const check = () => myJob === State.encJob;
     const presetKey = $('encPreset').value;
-    const preset = E.PRESETS[presetKey] || E.PRESETS.detail;
+    const preset = E.PRESETS[presetKey] || E.PRESETS.balanced;
     const layout = $('encLayout').value;
     const opts = {
       mode: $('encMode').value,
@@ -466,8 +466,8 @@ footer.site-footer a:hover{text-decoration:underline}
       $('qrPreview').src = State.qrUrl;
       $('qrDimMeta').textContent = 'V' + qr.version + '-' + qr.ec + ' (' + qr.gridSize + '×' + qr.gridSize + ') • ' + qr.pxW + '×' + qr.pxH + 'px';
 
-      $('encSummary').textContent = '1 Stacked 16-Color QR Ready (' + fmtBytes(qr.totalPayloadBytes) + ' packed)';
-      $('encMeta').textContent = 'Full Stream • 4 CMYK Layers (' + qr.layerSizes.join(' / ') + ' B) • ' + preset.label;
+      $('encSummary').textContent = (qr.panelCount === 2 ? 'Dual-Stack 16-Color QR Card' : '1 Stacked 16-Color QR') + ' Ready (' + fmtBytes(qr.totalPayloadBytes) + ' / ' + fmtBytes(preset.totalTarget) + ')';
+      $('encMeta').textContent = qr.panelCount + '×16-Color QR • ' + qr.layerSizes.length + ' CMYK Layers • ' + preset.label;
       $('encBadge').textContent = 'READY';
       $('encBadge').className = 'pill ok';
       $('btnDlQr').disabled = false;
@@ -530,9 +530,10 @@ footer.site-footer a:hover{text-decoration:underline}
       $('decImg').src = State.decUrl;
       $('decSummary').textContent = 'Image Reconstructed (' + res.width + '×' + res.height + ' • ' + fmtBytes(res.imageBlob.size) + ')';
       $('decMeta').textContent = res.method + ' • QR V' + res.version + ' (' + res.gridSize + '×' + res.gridSize + ') • Layout ' + res.layout + ' • ΔE ' + res.meanErr.toFixed(1);
-      $('decBadge').textContent = res.isStreamMode ? (res.decodedLayers + ' / 4 LAYERS') : (res.recoveredTiles + ' / 16 TILES');
-      $('decBadge').className = 'pill ' + (res.decodedLayers === 4 ? 'ok' : 'warn');
-      $('decLayersBadge').textContent = res.decodedLayers + ' / 4 Layers';
+      const totL = res.totalLayers || 4;
+      $('decBadge').textContent = res.isStreamMode ? (res.decodedLayers + ' / ' + totL + ' LAYERS') : (res.recoveredTiles + ' / 16 TILES');
+      $('decBadge').className = 'pill ' + (res.decodedLayers === totL ? 'ok' : 'warn');
+      $('decLayersBadge').textContent = res.decodedLayers + ' / ' + totL + ' Layers';
 
       const lList = $('decLayersList');
       lList.innerHTML = '';
