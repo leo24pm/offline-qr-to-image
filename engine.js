@@ -94,8 +94,9 @@
   const MAX_LAYER_BYTES = { L: 2944, M: 2322, Q: 1656, H: 1266 };
 
   const PRESETS = {
-    balanced: { label: 'Balanced Print & Phone (15% EC • 8.8 KB)', ec: 'M', tileCap: 550, totalTarget: 8800 },
-    durable:  { label: 'Phone Camera / Bad Printer (30% EC • 4.8 KB)', ec: 'H', tileCap: 300, totalTarget: 4800 },
+    balanced: { label: 'Balanced Print & Screen (15% EC • 8.8 KB)', ec: 'M', tileCap: 550, totalTarget: 8800 },
+    phone:    { label: 'Phone Camera Easy (30% EC • 2.4 KB • Big Dots)', ec: 'H', tileCap: 150, totalTarget: 2400 },
+    durable:  { label: 'Bad Printer / Max EC (30% EC • 4.8 KB)', ec: 'H', tileCap: 300, totalTarget: 4800 },
     detail:   { label: 'Max Detail Digital (7% EC • 11.2 KB)',     ec: 'L', tileCap: 700, totalTarget: 11200 },
   };
 
@@ -956,18 +957,95 @@
     return measured;
   }
 
-  function sampleAndClassify(imgData, n, normalizeWb, measuredPalette, basePalette, lumaWeight) {
+  // Piecewise local alignment-anchor grid refinement:
+  // Locks onto every 5x5 black-on-white alignment bullseye across the rectified QR (up to 46 anchors on V40)
+  // and bilinearly interpolates local (dx, dy) offsets to eliminate lens distortion & perspective drift!
+  function buildAlignmentOffsetField(imgData, n) {
+    const version = Math.floor((n - 21) / 4) + 1;
+    if (version < 2 || version > 40) return null;
+    const pos = ALIGN_POSITIONS[version];
+    if (!pos || pos.length < 2) return null;
+
+    const { data, width: w, height: h } = imgData;
+    const modX = w / n, modY = h / n;
+    const k = pos.length;
+    const dxGrid = new Float32Array(k * k);
+    const dyGrid = new Float32Array(k * k);
+    const okGrid = new Uint8Array(k * k);
+
+    const grayAt = (px, py) => {
+      const ix = clamp(px | 0, 0, w - 1), iy = clamp(py | 0, 0, h - 1);
+      const p = (iy * w + ix) * 4;
+      return 0.299 * data[p] + 0.587 * data[p + 1] + 0.114 * data[p + 2];
+    };
+
+    const searchRad = Math.max(2, Math.round(modX * 2.2));
+    for (let ir = 0; ir < k; ir++) {
+      for (let ic = 0; ic < k; ic++) {
+        const ar = pos[ir], ac = pos[ic];
+        // Skip the 3 corners occupied by 7x7 finders (offset is ~0 there from homography)
+        if ((ir === 0 && ic === 0) || (ir === 0 && ic === k - 1) || (ir === k - 1 && ic === 0)) {
+          okGrid[ir * k + ic] = 1;
+          continue;
+        }
+        const expX = (ac + 0.5) * modX;
+        const expY = (ar + 0.5) * modY;
+        let bestSc = -1e9, bestDx = 0, bestDy = 0;
+        const step = Math.max(1, Math.floor(modX / 3));
+        for (let oy = -searchRad; oy <= searchRad; oy += step) {
+          for (let ox = -searchRad; ox <= searchRad; ox += step) {
+            const cx = expX + ox, cy = expY + oy;
+            // Score 5x5 bullseye: center dark, 1-mod ring light, 2-mod ring dark
+            const cVal = grayAt(cx, cy);
+            const r1 = (grayAt(cx - modX, cy) + grayAt(cx + modX, cy) + grayAt(cx, cy - modY) + grayAt(cx, cy + modY)) * 0.25;
+            const r2 = (grayAt(cx - 2 * modX, cy) + grayAt(cx + 2 * modX, cy) + grayAt(cx, cy - 2 * modY) + grayAt(cx, cy + 2 * modY)) * 0.25;
+            const sc = (r1 - cVal) + (r1 - r2) - Math.hypot(ox, oy) * 1.5;
+            if (sc > bestSc) { bestSc = sc; bestDx = ox; bestDy = oy; }
+          }
+        }
+        if (bestSc > 60) {
+          dxGrid[ir * k + ic] = bestDx;
+          dyGrid[ir * k + ic] = bestDy;
+          okGrid[ir * k + ic] = 1;
+        }
+      }
+    }
+
+    return { pos, k, dxGrid, dyGrid, okGrid };
+  }
+
+  function interpAlignmentOffset(field, r, c) {
+    if (!field) return [0, 0];
+    const { pos, k, dxGrid, dyGrid } = field;
+    let ir = 0;
+    while (ir < k - 2 && r > pos[ir + 1]) ir++;
+    let ic = 0;
+    while (ic < k - 2 && c > pos[ic + 1]) ic++;
+    const r0 = pos[ir], r1 = pos[ir + 1];
+    const c0 = pos[ic], c1 = pos[ic + 1];
+    const ty = clamp((r - r0) / Math.max(1, r1 - r0), 0, 1);
+    const tx = clamp((c - c0) / Math.max(1, c1 - c0), 0, 1);
+    const i00 = ir * k + ic, i10 = ir * k + (ic + 1);
+    const i01 = (ir + 1) * k + ic, i11 = (ir + 1) * k + (ic + 1);
+    const dx = (dxGrid[i00] * (1 - tx) + dxGrid[i10] * tx) * (1 - ty) + (dxGrid[i01] * (1 - tx) + dxGrid[i11] * tx) * ty;
+    const dy = (dyGrid[i00] * (1 - tx) + dyGrid[i10] * tx) * (1 - ty) + (dyGrid[i01] * (1 - tx) + dyGrid[i11] * tx) * ty;
+    return [dx, dy];
+  }
+
+  function sampleAndClassify(imgData, n, normalizeWb, measuredPalette, basePalette, lumaWeight, useAlignField) {
     const lW = typeof lumaWeight === 'number' ? lumaWeight : 1.0;
     const { data, width: w, height: h } = imgData;
+    const alignField = useAlignField ? buildAlignmentOffsetField(imgData, n) : null;
     const sampled = new Float32Array(n * n * 3);
     for (let r = 0; r < n; r++) {
       const y0 = (r * h) / n, y1 = ((r + 1) * h) / n;
-      const cy0 = Math.max(0, Math.round(y0 + 0.30 * (y1 - y0)));
-      const cy1 = Math.min(h, Math.max(cy0 + 1, Math.round(y0 + 0.70 * (y1 - y0))));
       for (let c = 0; c < n; c++) {
         const x0 = (c * w) / n, x1 = ((c + 1) * w) / n;
-        const cx0 = Math.max(0, Math.round(x0 + 0.30 * (x1 - x0)));
-        const cx1 = Math.min(w, Math.max(cx0 + 1, Math.round(x0 + 0.70 * (x1 - x0))));
+        const off = alignField ? interpAlignmentOffset(alignField, r, c) : [0, 0];
+        const cy0 = clamp(Math.round(y0 + off[1] + 0.30 * (y1 - y0)), 0, h - 1);
+        const cy1 = clamp(Math.max(cy0 + 1, Math.round(y0 + off[1] + 0.70 * (y1 - y0))), 1, h);
+        const cx0 = clamp(Math.round(x0 + off[0] + 0.30 * (x1 - x0)), 0, w - 1);
+        const cx1 = clamp(Math.max(cx0 + 1, Math.round(x0 + off[0] + 0.70 * (x1 - x0))), 1, w);
         const rs = [], gs = [], bs = [];
         for (let yy = cy0; yy < cy1; yy++) {
           for (let xx = cx0; xx < cx1; xx++) {
@@ -1703,10 +1781,10 @@
 
   function decodePreRectifiedPanel(panel, outputMime) {
     const attempts = [
-      { name: 'Camera + Cal Bar (CIELAB)',        img: panel.qrSub, wb: false, qrRect: panel.qrRect, useCal: true,  lW: 1.0 },
-      { name: 'Camera + Cal Bar (Shadow-Safe)',   img: panel.qrSub, wb: false, qrRect: panel.qrRect, useCal: true,  lW: 0.45 },
-      { name: 'Camera WB (CIELAB)',               img: panel.qrSub, wb: true,  qrRect: panel.qrRect, useCal: false, lW: 1.0 },
-      { name: 'Camera WB (Shadow-Safe)',          img: panel.qrSub, wb: true,  qrRect: panel.qrRect, useCal: false, lW: 0.45 },
+      { name: 'Camera + AlignMesh + Cal Bar (CIELAB)',      img: panel.qrSub, wb: false, qrRect: panel.qrRect, useCal: true,  lW: 1.0,  align: true },
+      { name: 'Camera + AlignMesh + Cal Bar (Shadow-Safe)', img: panel.qrSub, wb: false, qrRect: panel.qrRect, useCal: true,  lW: 0.45, align: true },
+      { name: 'Camera + Cal Bar (CIELAB)',                  img: panel.qrSub, wb: false, qrRect: panel.qrRect, useCal: true,  lW: 1.0,  align: false },
+      { name: 'Camera + AlignMesh WB (Shadow-Safe)',        img: panel.qrSub, wb: true,  qrRect: panel.qrRect, useCal: false, lW: 0.45, align: true },
     ];
     const candidateNs = [panel.estN];
     if (panel.estN - 4 >= 21) candidateNs.push(panel.estN - 4);
@@ -1723,7 +1801,7 @@
           const measuredPal = att.useCal ? sampleCalibrationBar(panel.ctx, panel.w, panel.h, att.qrRect, n, palSpec.mode) : null;
           if (att.useCal && !measuredPal) continue;
 
-          const { indices, meanErr, finderScore } = sampleAndClassify(att.img, n, att.wb, measuredPal, palSpec.pal, att.lW);
+          const { indices, meanErr, finderScore } = sampleAndClassify(att.img, n, att.wb, measuredPal, palSpec.pal, att.lW, att.align);
           if (finderScore < 0.65 && best) continue;
 
           const tileBlobs = new Array(16).fill(null);
