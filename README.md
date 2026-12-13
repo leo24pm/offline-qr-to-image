@@ -2,10 +2,10 @@
 
 # Offline QR to Image — Convert Any Photo into a 16-Color QR Code & Decode Offline
 
-**Store an entire photo or screenshot inside a print-safe 16-color QR code (up to `14,976 B`) with zero internet, zero cloud hosting, and zero servers — then decode it right back into an image in your browser.**
+**Store an entire photo or screenshot inside 1 single print-safe 16-color QR code (up to `11,760 B`) with zero internet, zero cloud hosting, and zero servers — then decode it pixel-for-pixel back into an image in your browser.**
 
 [![Try It Live](https://img.shields.io/badge/Try_It_Live-Open_Web_App-2563eb?style=for-the-badge&logo=googlechrome&logoColor=white)](https://leo24pm.github.io/offline-qr-to-image/)
-[![Capacity: 14,976 B](https://img.shields.io/badge/Capacity-Up_to_14%2C976_B-8a63ff?style=for-the-badge)](#capacity--print-presets)
+[![Capacity: 11,760 B](https://img.shields.io/badge/Capacity-Up_to_11%2C760_B-8a63ff?style=for-the-badge)](#capacity--print-presets)
 [![Print-Safe CMYK](https://img.shields.io/badge/Print--Safe-16--Color_CMYK_+_Cal_Bar-ec4899?style=for-the-badge)](#how-it-works)
 [![100% Offline & Private](https://img.shields.io/badge/Privacy-100%25_Client--Side-16a34a?style=for-the-badge)](#key-features)
 [![License: MIT](https://img.shields.io/badge/License-MIT-00c8ff?style=for-the-badge)](LICENSE)
@@ -30,7 +30,7 @@ Built by unifying the 1-bit WebP compression engine of **[1-Bit WebP Multi-QR](h
 
 ### Tab 1: Image -> Colored QR
 1. **1-Bit WebP Compression (Metadata-Stripped):** Converts any uploaded, dropped, or clipboard-pasted (`Ctrl+V`) photo or screenshot (up to `4096 px`) into crisp 1-bit monochrome using **Otsu Auto-Text** (default threshold `137`, contrast `0.20`, with direct numeric input and `←`/`→` ±1 steppers), **Threshold**, **Atkinson**, **Bayer 4×4**, or **Floyd-Steinberg** dithering. Strips bloated browser `ICCP` color profiles to reclaim ~7 KB of pure image detail.
-2. **Full-Stream Binary Packing:** Packs the seamless 1-bit WebP stream across **8 CMYK layers** (`14,976 B` Dual-Stack 16-Color QR Card in **1 single PNG**) or **4 CMYK layers** (`11,740 B` Single 16-Color QR) with only `6 B` header overhead per layer — zero tile seams and zero Base64 bloat.
+2. **Full-Stream Binary Packing:** Packs the exact 1-bit WebP stream across **4 CMYK layers** (`11,760 B` — 99.8% of the ISO V40-L ceiling) with only `6 B` header overhead per layer — zero tile seams, zero Base64 bloat, and **100% pixel-for-pixel identical reconstruction**.
 3. **Print-Safe 16-Color CMYK + Auto-Calibration Bar:** Uses a **Gray-coded CMYK-safe 16-color palette** (`<= 220%` total ink coverage, where all 8 closest color pairs differ by only 1 bit) with Pure Black-on-White structural patterns and an embedded **16-swatch Auto-Calibration Bar** below each QR panel.
 
 ### Tab 2: Colored QR -> Image
@@ -46,9 +46,10 @@ Built by unifying the 1-bit WebP compression engine of **[1-Bit WebP Multi-QR](h
 
 | Preset | Budget | Error Correction | Output PNG | Best For |
 | :--- | :---: | :---: | :--- | :--- |
-| **14,976 B • Balanced Print-Safe (Default)** | `14,976 B` | Level `M` (`15%`) | 1 Dual-Stack 16-Color QR Card PNG | Sharpest text & photos with strong print reliability |
-| **14,976 B • Larger Modules** | `14,976 B` | Level `L` (`7%`) | 1 Dual-Stack 16-Color QR Card PNG | Larger, easier-to-scan modules at full `14,976 B` |
-| **11,740 B • Single 16-Color QR** | `11,740 B` | Level `L` (`7%`) | 1 Single 16-Color QR PNG | Compact single-square 16-color QR |
+| **Max Capacity Single QR (Default)** | `11,760 B` | Level `L` (`7%`) | 1 Single 16-Color QR PNG | Maximum sharpness & full ISO V40-L capacity |
+| **Balanced Print & Screen** | `9,280 B` | Level `M` (`15%`) | 1 Single 16-Color QR PNG | Everyday printing & screen sharing |
+| **Bad Printer / Max EC** | `5,050 B` | Level `H` (`30%`) | 1 Single 16-Color QR PNG | Weak/faded inkjet printers |
+| **Phone Camera Easy** | `2,400 B` | Level `H` (`30%`) | 1 Single 16-Color QR PNG (Big Dots) | Handheld phone-camera photos of screens/prints |
 
 ---
 

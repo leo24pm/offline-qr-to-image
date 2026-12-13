@@ -1,7 +1,7 @@
 {
   "name": "Offline QR to Image",
   "short_name": "QR to Image",
-  "description": "Convert any photo or screenshot into a print-safe 16-color QR code (up to 14,976 B) and decode colored QR codes back into full images — 100% offline in your browser.",
+  "description": "Convert any photo or screenshot into 1 single print-safe 16-color QR code (up to 11,760 B) and decode colored QR codes back into full images — 100% offline in your browser.",
   "start_url": "./",
   "display": "standalone",
   "background_color": "#0b0f17",

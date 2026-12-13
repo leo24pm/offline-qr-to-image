@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#0b0f17">
 <title>Offline QR to Image — Convert Any Photo into a 16-Color QR Code &amp; Decode Offline</title>
-<meta name="description" content="Turn any photo or screenshot into a print-safe 16-color QR code (up to 14,976 B) and decode colored QR codes back into full images — 100% free, private, and offline in your browser with zero uploads.">
+<meta name="description" content="Turn any photo or screenshot into a single print-safe 16-color QR code (up to 11,760 B) and decode colored QR codes back into full images — 100% free, private, and offline in your browser with zero uploads.">
 <meta name="keywords" content="offline qr to image, image to qr code offline, photo to qr code, 16 color qr code, color qr code generator, color qr code decoder, qr code image encoder, 1-bit webp, air-gapped transfer, offline image transfer, cmyk qr code, print safe qr code, client-side qr, otsu dithering, cielab calibration">
 <meta name="author" content="leo24pm">
 <meta name="robots" content="index, follow, max-image-preview:large">
@@ -15,7 +15,7 @@
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Offline QR to Image">
 <meta property="og:title" content="Offline QR to Image — Convert Any Photo into a 16-Color QR Code &amp; Decode Offline">
-<meta property="og:description" content="Pack an entire 1-bit image (up to 14,976 B) into a print-safe 16-color QR code with auto-calibration bar and decode it back into an image 100% offline in your browser.">
+<meta property="og:description" content="Pack an entire 1-bit image (up to 11,760 B) into a single print-safe 16-color QR code with auto-calibration bar and decode it back into an image 100% offline in your browser.">
 <meta property="og:url" content="https://leo24pm.github.io/offline-qr-to-image/">
 <meta property="og:image" content="https://leo24pm.github.io/offline-qr-to-image/og-image.png">
 <meta property="og:image:alt" content="Offline QR to Image — 1-Bit WebP to Print-Safe 16-Color QR Encoder and Decoder">
@@ -23,7 +23,7 @@
 <meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Offline QR to Image — Photo to 16-Color QR Code &amp; Offline Decoder">
-<meta name="twitter:description" content="Convert any photo to a print-safe 16-color QR code (up to 14,976 B) and reconstruct it back into an image with zero internet or servers.">
+<meta name="twitter:description" content="Convert any photo to a single print-safe 16-color QR code (up to 11,760 B) and reconstruct it back into an image with zero internet or servers.">
 <meta name="twitter:image" content="https://leo24pm.github.io/offline-qr-to-image/og-image.png">
 <script type="application/ld+json">
 {
@@ -36,16 +36,16 @@
       "url": "https://leo24pm.github.io/offline-qr-to-image/",
       "image": "https://leo24pm.github.io/offline-qr-to-image/og-image.png",
       "screenshot": "https://leo24pm.github.io/offline-qr-to-image/og-image.png",
-      "description": "Free, open-source, 100% client-side web app that converts photos and screenshots into compact 1-bit WebP, encodes them into print-safe 16-color QR codes (up to 14,976 B) with an auto-calibration bar, and decodes colored QR codes back into full images offline.",
+      "description": "Free, open-source, 100% client-side web app that converts photos and screenshots into compact 1-bit WebP, encodes them into a single print-safe 16-color QR code (up to 11,760 B) with an auto-calibration bar, and decodes colored QR codes back into full images offline.",
       "applicationCategory": "MultimediaApplication",
       "operatingSystem": "Any",
       "isAccessibleForFree": true,
       "browserRequirements": "Requires a modern browser with HTML5 Canvas support",
       "featureList": [
         "1-Bit WebP image compression with Otsu, Atkinson, Bayer 4x4, and Floyd-Steinberg dithering",
-        "Up to 14,976 B image packing into a Dual-Stack 16-Color QR Card or 11,740 B Single 16-Color QR",
+        "Up to 11,760 B lossless byte-for-byte image packing into 1 single 16-color QR code (full ISO V40-L ceiling)",
         "Print-safe Gray-coded CMYK 16-color palette with embedded 16-swatch auto-calibration bar",
-        "Perceptual CIELAB Delta-E offline decoder compatible with 2, 4, 8, and 16-color QR codes",
+        "Perceptual CIELAB Delta-E offline decoder with 5x5 alignment-mesh rectification, compatible with 2, 4, 8, and 16-color QR codes",
         "100% client-side browser processing with zero server uploads"
       ],
       "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
@@ -60,7 +60,7 @@
           "name": "How can a QR code store an entire image completely offline?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "Offline QR to Image compresses your photo into an ultra-compact 1-bit WebP (stripping bloated color profile metadata) and multiplexes the raw binary stream across 4 or 8 physical QR layers using a 16-color CMYK-safe palette, packing up to 14,976 bytes into one downloadable PNG with zero internet or cloud links required."
+            "text": "Offline QR to Image compresses your photo into an ultra-compact 1-bit WebP (stripping bloated color profile metadata) and multiplexes the raw binary stream across 4 physical QR layers using a 16-color CMYK-safe palette, packing up to 11,760 bytes into one single downloadable QR PNG with zero internet or cloud links required."
           }
         },
         {
@@ -199,7 +199,7 @@ footer.site-footer a:hover{text-decoration:underline}
     <div id="encUploadCard" class="card">
       <label class="drop" id="encDrop" for="encFile">
         <strong>Upload, Drop, or Paste Any Photo or Screenshot</strong>
-        <span>Auto-compresses to 1-bit WebP (up to 14,976 B) and encodes into a print-safe 16-color QR PNG — zero uploads</span>
+        <span>Auto-compresses to 1-bit WebP (up to 11,760 B) and encodes into 1 print-safe 16-color QR PNG — zero uploads</span>
         <span class="btn primary">Select Image</span>
       </label>
       <input id="encFile" class="file-inp" type="file" accept="image/*">
@@ -329,7 +329,7 @@ footer.site-footer a:hover{text-decoration:underline}
     <div class="card">
       <label class="drop" id="decDrop" for="decFile">
         <strong>Upload, Drop, or Paste Any Colored QR Code</strong>
-        <span>Auto-calibrates via CIELAB &Delta;E — supports 14,976 B Dual-QR Cards, Single 16-Color QRs, and 2/4/8/16-color QRs (1–16 image URLs or links)</span>
+        <span>Auto-calibrates via CIELAB &Delta;E — supports Single 16-Color QRs (up to 11,760 B), Dual-QR Cards, and 2/4/8/16-color QRs (1–16 image URLs or links)</span>
         <span class="btn primary">Select Colored QR Image</span>
       </label>
       <input id="decFile" class="file-inp" type="file" accept="image/*">
@@ -389,7 +389,7 @@ footer.site-footer a:hover{text-decoration:underline}
       <span class="pill">Info</span>
     </summary>
     <div class="meta" style="margin-top:10px;line-height:1.6">
-      <p style="margin:0 0 8px"><strong style="color:var(--text)">Zero Internet, Zero Cloud Links:</strong> Instead of linking to a remote URL, the actual compressed 1-bit WebP image bytes are stored directly inside the colored QR modules (up to <span class="mono">14,976 B</span> in a Dual-Stack 16-Color QR Card or <span class="mono">11,740 B</span> in a Single 16-Color QR).</p>
+      <p style="margin:0 0 8px"><strong style="color:var(--text)">Zero Internet, Zero Cloud Links:</strong> Instead of linking to a remote URL, the exact compressed 1-bit WebP image bytes are stored directly inside 1 single 16-color QR code (up to <span class="mono">11,760 B</span> — 99.8% of the ISO V40-L 4-layer ceiling) and reconstructed pixel-for-pixel identically.</p>
       <p style="margin:0 0 8px"><strong style="color:var(--text)">Built for Real Printers:</strong> Uses a Gray-coded CMYK-safe 16-color palette (&le;220% total ink) where the 8 closest color pairs differ by only 1 bit, paired with an embedded 16-swatch Auto-Calibration Bar so weak/faded ink and warm paper still decode accurately in perceptual CIELAB space.</p>
       <p style="margin:0"><strong style="color:var(--text)">Compatible Ecosystem:</strong> Tab 2 also decodes 2, 4, 8, and 16-color QR codes created with <a href="https://leo24pm.github.io/16-color-qr-code/" target="_blank" rel="noopener noreferrer" style="color:#93c5fd">16-Color QR Code</a> (stitching 1–16 image Data-URIs into a single image or listing decoded links) and pairs with <a href="https://leo24pm.github.io/1bit-webp-multi-qr/" target="_blank" rel="noopener noreferrer" style="color:#93c5fd">1-Bit WebP Multi-QR</a>.</p>
     </div>
