@@ -751,66 +751,21 @@
     }
   }
 
-  // ---- STACK 16 INDEPENDENT TILES INTO 1 SINGLE 16-COLOR QR CODE ----
-  // Uses greedy size-balanced layer assignment (heaviest tile -> lightest layer) so detailed
-  // center tiles share budget with lightweight background tiles and NEVER get needlessly downscaled!
-  async function encodeStackedColorQr(parts, layoutStr, mime, ecLevel) {
-    if (!parts || parts.length !== 16) throw new Error('Expected 16 image tiles');
+  // ---- STACK FULL 1-BIT WEBP INTO 1 SINGLE 16-COLOR QR CODE (BYTE-FOR-BYTE EXACT!) ----
+  // Packs the exact 1-bit WebP blob across all 4 physical QR layers (only 6B header/layer).
+  // Decoded output is 100% pixel-for-pixel identical to the Tab 1 1-bit preview (zero tile seams or downscaling!).
+  async function encodeStackedColorQr(imageBlob, mime, ecLevel) {
+    if (!imageBlob) throw new Error('Expected encoded 1-bit image blob');
     const ec = ['L', 'M', 'Q', 'H'].includes(ecLevel) ? ecLevel : 'M';
     const maxLayer = MAX_LAYER_BYTES[ec];
-
-    // Sort tiles largest -> smallest and greedily place each into the lightest layer (max 4 tiles/layer)
-    const sorted = parts.slice().sort((a, b) => b.size - a.size);
-    const layerBuckets = [[], [], [], []];
-    const layerTotals = [0, 0, 0, 0];
-    for (let i = 0; i < sorted.length; i++) {
-      let bestL = -1, bestSum = 1e18;
-      for (let l = 0; l < 4; l++) {
-        if (layerBuckets[l].length < 4 && layerTotals[l] < bestSum) {
-          bestSum = layerTotals[l];
-          bestL = l;
-        }
-      }
-      layerBuckets[bestL].push(sorted[i]);
-      layerTotals[bestL] += sorted[i].size;
+    const rawBytes = await blobToBytes(imageBlob);
+    const singleCap = (maxLayer - 6) * 4;
+    if (rawBytes.length > singleCap) {
+      throw new Error('Image (' + rawBytes.length + ' B) exceeds 16-Color QR V40-' + ec + ' capacity (' + singleCap + ' B)');
     }
 
-    const layerPackets = [];
-    for (let l = 0; l < 4; l++) {
-      let pkt = packLayerBinary(layerBuckets[l], layoutStr, mime, l);
-      if (pkt.length > maxLayer) {
-        // Proportionally trim only the tiles in this overflowing layer (preserving relative detail!)
-        const avail = Math.max(120, maxLayer - 20);
-        const curSum = layerBuckets[l].reduce((s, t) => s + t.size, 0);
-        const ratio = avail / Math.max(1, curSum);
-        const refit = [];
-        for (let t = 0; t < layerBuckets[l].length; t++) {
-          const orig = layerBuckets[l][t];
-          const targetB = Math.max(50, Math.floor(orig.size * ratio));
-          const b = orig.size <= targetB ? orig.blob : await fitTileCanvas(orig.canvas, targetB, mime);
-          const bytes = await blobToBytes(b);
-          refit.push({ index: orig.index, canvas: orig.canvas, blob: b, bytes, size: bytes.length, ok: true });
-        }
-        layerBuckets[l] = refit;
-        pkt = packLayerBinary(refit, layoutStr, mime, l);
-        // Hard safety cap if still slightly over maxLayer
-        if (pkt.length > maxLayer) {
-          const strictCap = Math.max(50, Math.floor((maxLayer - 20) / 4));
-          const refit2 = [];
-          for (let t = 0; t < layerBuckets[l].length; t++) {
-            const orig = layerBuckets[l][t];
-            const b = orig.size <= strictCap ? orig.blob : await fitTileCanvas(orig.canvas, strictCap, mime);
-            const bytes = await blobToBytes(b);
-            refit2.push({ index: orig.index, canvas: orig.canvas, blob: b, bytes, size: bytes.length, ok: true });
-          }
-          layerBuckets[l] = refit2;
-          pkt = packLayerBinary(refit2, layoutStr, mime, l);
-        }
-      }
-      layerPackets.push(pkt);
-    }
+    const layerPackets = packStreamLayers(rawBytes, mime, 4);
 
-    // Find shared QR version across all 4 physical layers
     let maxVersion = 1;
     for (let l = 0; l < 4; l++) {
       const { version } = makeBinaryQrMatrix(layerPackets[l], 0, ec);
@@ -835,7 +790,6 @@
     drawColorQrPanel(ctx, matrices, n, border * boxSize, border * boxSize, boxSize);
 
     const blob = await canvasToBlob(canvas, 'image/png', 1);
-    const totalPayloadBytes = layerPackets.reduce((s, p) => s + p.length, 0);
     return {
       blob,
       canvas,
@@ -845,7 +799,7 @@
       ec,
       pxW: totalW,
       pxH: totalH,
-      totalPayloadBytes,
+      totalPayloadBytes: rawBytes.length,
       layerSizes: layerPackets.map(p => p.length),
     };
   }
@@ -1285,8 +1239,17 @@
     }
     if (!firstImg) throw new Error('No decodable image tiles found');
 
-    const tw = firstImg.naturalWidth || firstImg.width || 64;
-    const th = firstImg.naturalHeight || firstImg.height || 64;
+    // Use MAX tile dimensions across all loaded tiles so one smaller tile never shrinks the whole image!
+    let tw = 0, th = 0;
+    for (let i = 0; i < 16; i++) {
+      if (!loaded[i]) continue;
+      const w = loaded[i].naturalWidth || loaded[i].width || 0;
+      const h = loaded[i].naturalHeight || loaded[i].height || 0;
+      if (w > tw) tw = w;
+      if (h > th) th = h;
+    }
+    tw = tw || 64;
+    th = th || 64;
     const c = document.createElement('canvas');
     c.width = tw * grid.cols;
     c.height = th * grid.rows;

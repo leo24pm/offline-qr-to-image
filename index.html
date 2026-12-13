@@ -411,7 +411,7 @@ footer.site-footer a:hover{text-decoration:underline}
 
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-<script src="engine.js?v=8"></script>
+<script src="engine.js?v=9"></script>
 <script>
 (function () {
   'use strict';
@@ -537,7 +537,7 @@ footer.site-footer a:hover{text-decoration:underline}
     $('btnDlZip').disabled = true;
 
     try {
-      // Step 1: 1-Bit WebP auto-fit
+      // Step 1: 1-Bit WebP auto-fit to full 4-layer QR capacity
       const fit = await E.encodeFit1Bit(State.origImg, opts, preset.totalTarget, State.mime, check);
       if (!fit || !check()) return;
 
@@ -546,7 +546,25 @@ footer.site-footer a:hover{text-decoration:underline}
       $('bitPreview').src = State.bitUrl;
       $('imgDimMeta').textContent = fit.canvas.width + '×' + fit.canvas.height + ' • ' + fmtBytes(fit.blob.size);
 
-      // Step 2: Split into 16 independent tiles (enables partial 4/16, 8/16, 12/16 recovery on phone photos!)
+      // Step 2: Pack exact 1-bit WebP byte-for-byte into 1 Single 16-Color QR Code + Calibration Bar
+      const qr = await E.encodeStackedColorQr(fit.blob, State.mime, preset.ec);
+      if (!check()) return;
+
+      if (State.qrUrl) URL.revokeObjectURL(State.qrUrl);
+      State.qrBlob = qr.blob;
+      State.qrUrl = URL.createObjectURL(qr.blob);
+      $('qrPreview').src = State.qrUrl;
+      $('qrDimMeta').textContent = 'V' + qr.version + '-' + qr.ec + ' (' + qr.gridSize + '×' + qr.gridSize + ') • ' + qr.pxW + '×' + qr.pxH + 'px';
+
+      $('encSummary').textContent = '1 Stacked 16-Color QR Ready (' + fmtBytes(qr.totalPayloadBytes) + ' exact)';
+      $('encMeta').textContent = 'Lossless Exact Stream • 4 CMYK Layers • ' + preset.label;
+      $('encBadge').textContent = 'READY';
+      $('encBadge').className = 'pill ok';
+      $('btnDlQr').disabled = false;
+      $('btnShareQr').disabled = false;
+      $('btnTestDecode').disabled = false;
+
+      // Optional 16-tile split preview & ZIP export (runs after QR is ready)
       const parts = await E.splitCanvasInto16(fit.canvas, layout, preset.tileCap, State.mime, check);
       if (!parts || !check()) return;
       State.parts = parts;
@@ -560,30 +578,12 @@ footer.site-footer a:hover{text-decoration:underline}
         const card = document.createElement('div');
         card.className = 'tile';
         card.innerHTML =
-          '<div class="row"><strong class="mono">#' + (i + 1) + '</strong><span class="pill ' + (p.ok ? 'ok' : 'warn') + '">' + p.size + ' B</span></div>' +
+          '<div class="row"><strong class="mono">#' + (i + 1) + '</strong><span class="pill ok">' + p.size + ' B</span></div>' +
           '<div class="tile-img"><img src="' + u + '" alt="Tile ' + (i + 1) + '"></div>';
         tGrid.appendChild(card);
       });
       $('tilesBadge').textContent = '16 / 16 • ' + fmtBytes(tileTotal);
       $('btnDlZip').disabled = false;
-
-      // Step 3: Stack all 16 tiles into 1 Single Print-Safe 16-Color QR Code + Calibration Bar
-      const qr = await E.encodeStackedColorQr(parts, layout, State.mime, preset.ec);
-      if (!check()) return;
-
-      if (State.qrUrl) URL.revokeObjectURL(State.qrUrl);
-      State.qrBlob = qr.blob;
-      State.qrUrl = URL.createObjectURL(qr.blob);
-      $('qrPreview').src = State.qrUrl;
-      $('qrDimMeta').textContent = 'V' + qr.version + '-' + qr.ec + ' (' + qr.gridSize + '×' + qr.gridSize + ') • ' + qr.pxW + '×' + qr.pxH + 'px';
-
-      $('encSummary').textContent = '1 Stacked 16-Color QR Ready (' + fmtBytes(qr.totalPayloadBytes) + ' packed)';
-      $('encMeta').textContent = '16 Interleaved Tiles (' + layout + ') • 4 CMYK Layers • ' + preset.label;
-      $('encBadge').textContent = 'READY';
-      $('encBadge').className = 'pill ok';
-      $('btnDlQr').disabled = false;
-      $('btnShareQr').disabled = false;
-      $('btnTestDecode').disabled = false;
     } catch (err) {
       $('encBadge').textContent = 'ERR';
       $('encBadge').className = 'pill err';
