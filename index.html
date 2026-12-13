@@ -235,9 +235,9 @@ footer.site-footer a:hover{text-decoration:underline}
           <div class="field">
             <label for="encThresh">
               <span>Threshold</span>
-              <span class="mono" id="encThreshVal">122 (Otsu Bias: -6)</span>
+              <span class="mono" id="encThreshVal">131 (Otsu Bias: +3)</span>
             </label>
-            <input id="encThresh" type="range" min="0" max="255" step="1" value="122">
+            <input id="encThresh" type="range" min="0" max="255" step="1" value="131">
           </div>
           <div class="field">
             <label for="encContrast">
@@ -433,7 +433,7 @@ footer.site-footer a:hover{text-decoration:underline}
     const layout = $('encLayout').value;
     const opts = {
       mode: $('encMode').value,
-      thresh: parseInt($('encThresh').value, 10) || 122,
+      thresh: parseInt($('encThresh').value, 10) || 131,
       contrast: parseFloat($('encContrast').value) || 0.20,
       invert: $('encInvert').checked,
     };
