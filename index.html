@@ -204,9 +204,9 @@ footer.site-footer a:hover{text-decoration:underline}
           <div class="field">
             <label for="encPreset"><span>QR Capacity / Print Mode</span></label>
             <select id="encPreset">
-              <option value="balanced" selected>Balanced Print-Safe (15% EC)</option>
-              <option value="durable">Bad Printer / Max EC (30% EC)</option>
-              <option value="detail">High Detail Digital (7% EC)</option>
+              <option value="detail" selected>Max Detail Full V40 (7% EC &bull; 11.7 KB)</option>
+              <option value="balanced">Balanced Print-Safe (15% EC &bull; 9.2 KB)</option>
+              <option value="durable">Bad Printer / Max EC (30% EC &bull; 5.0 KB)</option>
             </select>
           </div>
           <div class="field">
@@ -429,7 +429,7 @@ footer.site-footer a:hover{text-decoration:underline}
     const myJob = ++State.encJob;
     const check = () => myJob === State.encJob;
     const presetKey = $('encPreset').value;
-    const preset = E.PRESETS[presetKey] || E.PRESETS.balanced;
+    const preset = E.PRESETS[presetKey] || E.PRESETS.detail;
     const layout = $('encLayout').value;
     const opts = {
       mode: $('encMode').value,
@@ -447,7 +447,7 @@ footer.site-footer a:hover{text-decoration:underline}
     $('btnDlZip').disabled = true;
 
     try {
-      // Step 1: 1-Bit WebP auto-fit
+      // Step 1: 1-Bit WebP auto-fit to full 4-layer QR capacity (zero tile-header waste!)
       const fit = await E.encodeFit1Bit(State.origImg, opts, preset.totalTarget, State.mime, check);
       if (!fit || !check()) return;
 
@@ -456,12 +456,30 @@ footer.site-footer a:hover{text-decoration:underline}
       $('bitPreview').src = State.bitUrl;
       $('imgDimMeta').textContent = fit.canvas.width + '×' + fit.canvas.height + ' • ' + fmtBytes(fit.blob.size);
 
-      // Step 2: Split into 16 byte-fitted tiles
-      const parts = await E.splitCanvasInto16(fit.canvas, layout, preset.tileCap, State.mime, check);
+      // Step 2: Pack full seamless 1-bit WebP into 1 Stacked 16-Color QR Code + Calibration Bar
+      const qr = await E.encodeStackedColorQr(fit.blob, State.mime, preset.ec);
+      if (!check()) return;
+
+      if (State.qrUrl) URL.revokeObjectURL(State.qrUrl);
+      State.qrBlob = qr.blob;
+      State.qrUrl = URL.createObjectURL(qr.blob);
+      $('qrPreview').src = State.qrUrl;
+      $('qrDimMeta').textContent = 'V' + qr.version + '-' + qr.ec + ' (' + qr.gridSize + '×' + qr.gridSize + ') • ' + qr.pxW + '×' + qr.pxH + 'px';
+
+      $('encSummary').textContent = '1 Stacked 16-Color QR Ready (' + fmtBytes(qr.totalPayloadBytes) + ' packed)';
+      $('encMeta').textContent = 'Full Stream • 4 CMYK Layers (' + qr.layerSizes.join(' / ') + ' B) • ' + preset.label;
+      $('encBadge').textContent = 'READY';
+      $('encBadge').className = 'pill ok';
+      $('btnDlQr').disabled = false;
+      $('btnShareQr').disabled = false;
+      $('btnTestDecode').disabled = false;
+
+      // Optional 16-tile split preview & ZIP export (runs after QR is already ready)
+      const tileCap = Math.max(200, Math.floor(preset.totalTarget / 16));
+      const parts = await E.splitCanvasInto16(fit.canvas, layout, tileCap, State.mime, check);
       if (!parts || !check()) return;
       State.parts = parts;
 
-      // Render 16-tile inspector
       const tGrid = $('tilesGrid');
       tGrid.innerHTML = '';
       let tileTotal = 0;
@@ -477,24 +495,6 @@ footer.site-footer a:hover{text-decoration:underline}
       });
       $('tilesBadge').textContent = '16 / 16 • ' + fmtBytes(tileTotal);
       $('btnDlZip').disabled = false;
-
-      // Step 3: Pack 16 tiles into 1 Stacked 16-Color QR Code + Calibration Bar
-      const qr = await E.encodeStackedColorQr(parts, layout, State.mime, preset.ec);
-      if (!check()) return;
-
-      if (State.qrUrl) URL.revokeObjectURL(State.qrUrl);
-      State.qrBlob = qr.blob;
-      State.qrUrl = URL.createObjectURL(qr.blob);
-      $('qrPreview').src = State.qrUrl;
-      $('qrDimMeta').textContent = 'V' + qr.version + '-' + qr.ec + ' (' + qr.gridSize + '×' + qr.gridSize + ') • ' + qr.pxW + '×' + qr.pxH + 'px';
-
-      $('encSummary').textContent = '1 Stacked 16-Color QR Ready (' + fmtBytes(qr.totalPayloadBytes) + ' packed)';
-      $('encMeta').textContent = 'Layout ' + layout + ' • 4 CMYK Layers (' + qr.layerSizes.join(' / ') + ' B) • ' + preset.label;
-      $('encBadge').textContent = 'READY';
-      $('encBadge').className = 'pill ok';
-      $('btnDlQr').disabled = false;
-      $('btnShareQr').disabled = false;
-      $('btnTestDecode').disabled = false;
     } catch (err) {
       $('encBadge').textContent = 'ERR';
       $('encBadge').className = 'pill err';
@@ -530,8 +530,8 @@ footer.site-footer a:hover{text-decoration:underline}
       $('decImg').src = State.decUrl;
       $('decSummary').textContent = 'Image Reconstructed (' + res.width + '×' + res.height + ' • ' + fmtBytes(res.imageBlob.size) + ')';
       $('decMeta').textContent = res.method + ' • QR V' + res.version + ' (' + res.gridSize + '×' + res.gridSize + ') • Layout ' + res.layout + ' • ΔE ' + res.meanErr.toFixed(1);
-      $('decBadge').textContent = res.recoveredTiles + ' / 16 TILES';
-      $('decBadge').className = 'pill ' + (res.recoveredTiles === 16 ? 'ok' : 'warn');
+      $('decBadge').textContent = res.isStreamMode ? (res.decodedLayers + ' / 4 LAYERS') : (res.recoveredTiles + ' / 16 TILES');
+      $('decBadge').className = 'pill ' + (res.decodedLayers === 4 ? 'ok' : 'warn');
       $('decLayersBadge').textContent = res.decodedLayers + ' / 4 Layers';
 
       const lList = $('decLayersList');
@@ -541,27 +541,29 @@ footer.site-footer a:hover{text-decoration:underline}
         div.className = 'layer-item';
         div.innerHTML =
           '<span><strong style="color:' + lr.hex + '">&bull;</strong> ' + lr.name + '</span>' +
-          '<span class="pill ' + (lr.ok ? 'ok' : 'err') + '">' + (lr.ok ? (lr.tileCount + ' tiles • ' + lr.bytes + ' B') : 'FAILED') + '</span>';
+          '<span class="pill ' + (lr.ok ? 'ok' : 'err') + '">' + (lr.ok ? (res.isStreamMode ? (lr.bytes + ' B chunk') : (lr.tileCount + ' tiles • ' + lr.bytes + ' B')) : 'FAILED') + '</span>';
         lList.appendChild(div);
       });
 
       const dtGrid = $('decTilesGrid');
       dtGrid.innerHTML = '';
-      res.tileBlobs.forEach((tb, idx) => {
-        const card = document.createElement('div');
-        card.className = 'tile';
-        if (tb) {
-          const u = URL.createObjectURL(tb);
-          card.innerHTML =
-            '<div class="row"><strong class="mono">#' + (idx + 1) + '</strong><span class="pill ok">' + tb.size + ' B</span></div>' +
-            '<div class="tile-img"><img src="' + u + '" alt="Decoded tile ' + (idx + 1) + '"></div>';
-        } else {
-          card.innerHTML =
-            '<div class="row"><strong class="mono">#' + (idx + 1) + '</strong><span class="pill err">MISS</span></div>' +
-            '<div class="tile-img"><span class="meta">Missing</span></div>';
-        }
-        dtGrid.appendChild(card);
-      });
+      if (!res.isStreamMode) {
+        res.tileBlobs.forEach((tb, idx) => {
+          const card = document.createElement('div');
+          card.className = 'tile';
+          if (tb) {
+            const u = URL.createObjectURL(tb);
+            card.innerHTML =
+              '<div class="row"><strong class="mono">#' + (idx + 1) + '</strong><span class="pill ok">' + tb.size + ' B</span></div>' +
+              '<div class="tile-img"><img src="' + u + '" alt="Decoded tile ' + (idx + 1) + '"></div>';
+          } else {
+            card.innerHTML =
+              '<div class="row"><strong class="mono">#' + (idx + 1) + '</strong><span class="pill err">MISS</span></div>' +
+              '<div class="tile-img"><span class="meta">Missing</span></div>';
+          }
+          dtGrid.appendChild(card);
+        });
+      }
 
       $('btnDlImg').disabled = false;
       $('btnShareImg').disabled = false;
