@@ -90,14 +90,14 @@
     [6, 30, 54, 78, 102, 126, 150], [6, 24, 50, 76, 102, 128, 154], [6, 28, 54, 80, 106, 132, 158], [6, 32, 58, 84, 110, 136, 162], [6, 26, 54, 82, 110, 138, 166], [6, 30, 58, 86, 114, 142, 170],
   ];
 
-  // Max byte capacity per single QR layer at V40 (with 6B stream header)
-  const MAX_LAYER_BYTES = { L: 2944, M: 2322, Q: 1656, H: 1266 };
+  // Max byte capacity per single QR layer at V40 (ISO limit: L=2953, M=2331, Q=1663, H=1273)
+  const MAX_LAYER_BYTES = { L: 2952, M: 2330, Q: 1662, H: 1272 };
 
   const PRESETS = {
-    balanced: { label: 'Balanced Print & Screen (15% EC • 8.8 KB)', ec: 'M', tileCap: 550, totalTarget: 8800 },
-    phone:    { label: 'Phone Camera Easy (30% EC • 2.4 KB • Big Dots)', ec: 'H', tileCap: 150, totalTarget: 2400 },
-    durable:  { label: 'Bad Printer / Max EC (30% EC • 4.8 KB)', ec: 'H', tileCap: 300, totalTarget: 4800 },
-    detail:   { label: 'Max Detail Digital (7% EC • 11.2 KB)',     ec: 'L', tileCap: 700, totalTarget: 11200 },
+    detail:   { label: 'Max Capacity Single QR (7% EC • 11,760 B)', ec: 'L', tileCap: 735, totalTarget: 11760 },
+    balanced: { label: 'Balanced Print & Screen (15% EC • 9,280 B)', ec: 'M', tileCap: 580, totalTarget: 9280 },
+    durable:  { label: 'Bad Printer / Max EC (30% EC • 5,050 B)', ec: 'H', tileCap: 315, totalTarget: 5050 },
+    phone:    { label: 'Phone Camera Easy (30% EC • 2,400 B • Big Dots)', ec: 'H', tileCap: 150, totalTarget: 2400 },
   };
 
   function clamp(v, lo, hi) { return v < lo ? lo : (v > hi ? hi : v); }

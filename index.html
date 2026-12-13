@@ -252,10 +252,10 @@ footer.site-footer a:hover{text-decoration:underline}
           <div class="field">
             <label for="encPreset"><span>QR Capacity / Print Mode</span></label>
             <select id="encPreset">
-              <option value="balanced" selected>Balanced Print &amp; Screen (15% EC &bull; 8.8 KB)</option>
-              <option value="phone">Phone Camera Easy (30% EC &bull; 2.4 KB &bull; Big Dots)</option>
-              <option value="durable">Bad Printer / Max EC (30% EC &bull; 4.8 KB)</option>
-              <option value="detail">Max Detail Digital (7% EC &bull; 11.2 KB)</option>
+              <option value="detail" selected>Max Capacity Single QR (7% EC &bull; 11,760 B)</option>
+              <option value="balanced">Balanced Print &amp; Screen (15% EC &bull; 9,280 B)</option>
+              <option value="durable">Bad Printer / Max EC (30% EC &bull; 5,050 B)</option>
+              <option value="phone">Phone Camera Easy (30% EC &bull; 2,400 B &bull; Big Dots)</option>
             </select>
           </div>
           <div class="field">
@@ -411,7 +411,7 @@ footer.site-footer a:hover{text-decoration:underline}
 
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-<script src="engine.js?v=9"></script>
+<script src="engine.js?v=10"></script>
 <script>
 (function () {
   'use strict';
@@ -518,7 +518,7 @@ footer.site-footer a:hover{text-decoration:underline}
     const myJob = ++State.encJob;
     const check = () => myJob === State.encJob;
     const presetKey = $('encPreset').value;
-    const preset = E.PRESETS[presetKey] || E.PRESETS.balanced;
+    const preset = E.PRESETS[presetKey] || E.PRESETS.detail;
     const layout = $('encLayout').value;
     const parsedTh = parseInt($('encThresh').value, 10);
     const opts = {
