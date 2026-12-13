@@ -94,9 +94,9 @@
   const MAX_LAYER_BYTES = { L: 2944, M: 2322, Q: 1656, H: 1266 };
 
   const PRESETS = {
-    detail:   { label: 'Max Detail (7% EC • 11,740 B)',        ec: 'L', totalTarget: 11740 },
-    balanced: { label: 'Balanced Print-Safe (15% EC • 9,250 B)', ec: 'M', totalTarget: 9250 },
-    durable:  { label: 'Bad Printer / Max EC (30% EC • 5,030 B)', ec: 'H', totalTarget: 5030 },
+    balanced: { label: 'Balanced Print & Phone (15% EC • 8.8 KB)', ec: 'M', tileCap: 550, totalTarget: 8800 },
+    durable:  { label: 'Phone Camera / Bad Printer (30% EC • 4.8 KB)', ec: 'H', tileCap: 300, totalTarget: 4800 },
+    detail:   { label: 'Max Detail Digital (7% EC • 11.2 KB)',     ec: 'L', tileCap: 700, totalTarget: 11200 },
   };
 
   function clamp(v, lo, hi) { return v < lo ? lo : (v > hi ? hi : v); }
@@ -749,19 +749,35 @@
     }
   }
 
-  // ---- STACK FULL 1-BIT WEBP INTO 1 SINGLE 16-COLOR QR CODE ----
-  async function encodeStackedColorQr(imageBlob, mime, ecLevel) {
-    if (!imageBlob) throw new Error('Expected encoded 1-bit image blob');
-    const ec = ['L', 'M', 'Q', 'H'].includes(ecLevel) ? ecLevel : 'L';
+  // ---- STACK 16 INDEPENDENT TILES INTO 1 SINGLE 16-COLOR QR CODE ----
+  // Interleaves 16 independent WebP tiles across 4 physical QR layers (4 tiles/layer).
+  // Advantage: even if a blurry/glared phone photo loses 1, 2, or 3 layers, every surviving
+  // layer still reconstructs its 4 tiles into the image (4/16, 8/16, 12/16, or 16/16)!
+  async function encodeStackedColorQr(parts, layoutStr, mime, ecLevel) {
+    if (!parts || parts.length !== 16) throw new Error('Expected 16 image tiles');
+    const ec = ['L', 'M', 'Q', 'H'].includes(ecLevel) ? ecLevel : 'M';
     const maxLayer = MAX_LAYER_BYTES[ec];
-    const rawBytes = await blobToBytes(imageBlob);
 
-    const singleCap = (maxLayer - 6) * 4;
-    if (rawBytes.length > singleCap) {
-      throw new Error('Image (' + rawBytes.length + ' B) exceeds 16-Color QR V40-' + ec + ' capacity (' + singleCap + ' B)');
+    const layerBuckets = [[], [], [], []];
+    for (let i = 0; i < 16; i++) layerBuckets[i % 4].push(parts[i]);
+
+    const layerPackets = [];
+    for (let l = 0; l < 4; l++) {
+      let pkt = packLayerBinary(layerBuckets[l], layoutStr, mime, l);
+      if (pkt.length > maxLayer) {
+        const tighterCap = Math.max(60, Math.floor((maxLayer - 16) / 4));
+        const refit = [];
+        for (let t = 0; t < layerBuckets[l].length; t++) {
+          const orig = layerBuckets[l][t];
+          const b = await fitTileCanvas(orig.canvas, tighterCap, mime);
+          const bytes = await blobToBytes(b);
+          refit.push({ index: orig.index, canvas: orig.canvas, blob: b, bytes, size: bytes.length, ok: bytes.length <= tighterCap });
+        }
+        layerBuckets[l] = refit;
+        pkt = packLayerBinary(refit, layoutStr, mime, l);
+      }
+      layerPackets.push(pkt);
     }
-
-    const layerPackets = packStreamLayers(rawBytes, mime, 4);
 
     // Find shared QR version across all 4 physical layers
     let maxVersion = 1;
@@ -788,6 +804,7 @@
     drawColorQrPanel(ctx, matrices, n, border * boxSize, border * boxSize, boxSize);
 
     const blob = await canvasToBlob(canvas, 'image/png', 1);
+    const totalPayloadBytes = layerPackets.reduce((s, p) => s + p.length, 0);
     return {
       blob,
       canvas,
@@ -797,7 +814,7 @@
       ec,
       pxW: totalW,
       pxH: totalH,
-      totalPayloadBytes: rawBytes.length,
+      totalPayloadBytes,
       layerSizes: layerPackets.map(p => p.length),
     };
   }
@@ -939,7 +956,8 @@
     return measured;
   }
 
-  function sampleAndClassify(imgData, n, normalizeWb, measuredPalette, basePalette) {
+  function sampleAndClassify(imgData, n, normalizeWb, measuredPalette, basePalette, lumaWeight) {
+    const lW = typeof lumaWeight === 'number' ? lumaWeight : 1.0;
     const { data, width: w, height: h } = imgData;
     const sampled = new Float32Array(n * n * 3);
     for (let r = 0; r < n; r++) {
@@ -1014,7 +1032,7 @@
         const dL = lab[0] - palLab[k][0];
         const da = lab[1] - palLab[k][1];
         const db = lab[2] - palLab[k][2];
-        const d2 = dL * dL + da * da + db * db;
+        const d2 = lW * dL * dL + da * da + db * db;
         if (d2 < bestD2) { bestD2 = d2; bestK = k; }
       }
       indices[i] = bestK;
@@ -1256,7 +1274,8 @@
     return { canvas: outCanvas, ctx: octx, imgData: outImg };
   }
 
-  function adaptiveBinarize(imgData) {
+  function adaptiveBinarize(imgData, offset) {
+    const bias = typeof offset === 'number' ? offset : 10;
     const { data, width: w, height: h } = imgData;
     const gray = new Uint8Array(w * h);
     const integ = new Float64Array((w + 1) * (h + 1));
@@ -1273,7 +1292,7 @@
         integ[iOff + x + 1] = integ[pOff + x + 1] + rowSum;
       }
     }
-    const rad = Math.max(8, Math.round(Math.min(w, h) / 22));
+    const rad = Math.max(8, Math.round(Math.min(w, h) / 36));
     const bin = new Uint8Array(w * h);
     for (let y = 0; y < h; y++) {
       const y0 = Math.max(0, y - rad), y1 = Math.min(h - 1, y + rad);
@@ -1284,7 +1303,7 @@
                   - integ[y0 * (w + 1) + (x1 + 1)]
                   - integ[(y1 + 1) * (w + 1) + x0]
                   + integ[y0 * (w + 1) + x0];
-        bin[y * w + x] = gray[y * w + x] < (sum / area - 10) ? 1 : 0;
+        bin[y * w + x] = gray[y * w + x] < (sum / area - bias) ? 1 : 0;
       }
     }
     return bin;
@@ -1326,22 +1345,9 @@
     return { cy: top2 + r2 * 0.5, u };
   }
 
-  function detectFinderCenters(imgEl) {
-    const origW = imgEl.naturalWidth || imgEl.width;
-    const origH = imgEl.naturalHeight || imgEl.height;
-    const maxSide = 1000;
-    const scale = Math.min(1, maxSide / Math.max(origW, origH));
-    const sw = Math.max(64, Math.round(origW * scale));
-    const sh = Math.max(64, Math.round(origH * scale));
-
-    const sc = document.createElement('canvas');
-    sc.width = sw; sc.height = sh;
-    const sctx = sc.getContext('2d', { willReadFrequently: true });
-    sctx.drawImage(imgEl, 0, 0, sw, sh);
-    const bin = adaptiveBinarize(sctx.getImageData(0, 0, sw, sh));
-
+  function scanFindersInBin(bin, sw, sh, scale) {
     const clusters = [];
-    const stepY = Math.max(1, Math.floor(sh / 400));
+    const stepY = Math.max(1, Math.floor(sh / 550));
     for (let y = 0; y < sh; y += stepY) {
       const runs = [];
       let cur = bin[y * sw], start = 0;
@@ -1377,13 +1383,34 @@
         if (!merged) clusters.push({ x: fx, y: fy, u: fu, count: 1 });
       }
     }
-
-    // Keep strong finder clusters, mapped back to original image coordinates
-    const strong = clusters
+    return clusters
       .filter(c => c.count >= 2)
       .sort((a, b) => b.count - a.count)
       .slice(0, 12)
       .map(c => ({ x: c.x / scale, y: c.y / scale, u: c.u / scale, count: c.count }));
+  }
+
+  function detectFinderCenters(imgEl) {
+    const origW = imgEl.naturalWidth || imgEl.width;
+    const origH = imgEl.naturalHeight || imgEl.height;
+    const maxSide = 1800;
+    const scale = Math.min(1, maxSide / Math.max(origW, origH));
+    const sw = Math.max(64, Math.round(origW * scale));
+    const sh = Math.max(64, Math.round(origH * scale));
+
+    const sc = document.createElement('canvas');
+    sc.width = sw; sc.height = sh;
+    const sctx = sc.getContext('2d', { willReadFrequently: true });
+    sctx.drawImage(imgEl, 0, 0, sw, sh);
+    const imgData = sctx.getImageData(0, 0, sw, sh);
+
+    let bin = adaptiveBinarize(imgData, 10);
+    let strong = scanFindersInBin(bin, sw, sh, scale);
+    if (strong.length < 3) {
+      const bin2 = adaptiveBinarize(imgData, 2);
+      const strong2 = scanFindersInBin(bin2, sw, sh, scale);
+      if (strong2.length > strong.length) { bin = bin2; strong = strong2; }
+    }
     return { finders: strong, bin, sw, sh, scale };
   }
 
@@ -1676,9 +1703,10 @@
 
   function decodePreRectifiedPanel(panel, outputMime) {
     const attempts = [
-      { name: 'Camera Perspective + Cal Bar (CIELAB)', img: panel.qrSub, wb: false, qrRect: panel.qrRect, useCal: true },
-      { name: 'Camera Perspective WB (CIELAB)',        img: panel.qrSub, wb: true,  qrRect: panel.qrRect, useCal: false },
-      { name: 'Camera Perspective Raw (CIELAB)',       img: panel.qrSub, wb: false, qrRect: panel.qrRect, useCal: false },
+      { name: 'Camera + Cal Bar (CIELAB)',        img: panel.qrSub, wb: false, qrRect: panel.qrRect, useCal: true,  lW: 1.0 },
+      { name: 'Camera + Cal Bar (Shadow-Safe)',   img: panel.qrSub, wb: false, qrRect: panel.qrRect, useCal: true,  lW: 0.45 },
+      { name: 'Camera WB (CIELAB)',               img: panel.qrSub, wb: true,  qrRect: panel.qrRect, useCal: false, lW: 1.0 },
+      { name: 'Camera WB (Shadow-Safe)',          img: panel.qrSub, wb: true,  qrRect: panel.qrRect, useCal: false, lW: 0.45 },
     ];
     const candidateNs = [panel.estN];
     if (panel.estN - 4 >= 21) candidateNs.push(panel.estN - 4);
@@ -1695,7 +1723,7 @@
           const measuredPal = att.useCal ? sampleCalibrationBar(panel.ctx, panel.w, panel.h, att.qrRect, n, palSpec.mode) : null;
           if (att.useCal && !measuredPal) continue;
 
-          const { indices, meanErr, finderScore } = sampleAndClassify(att.img, n, att.wb, measuredPal, palSpec.pal);
+          const { indices, meanErr, finderScore } = sampleAndClassify(att.img, n, att.wb, measuredPal, palSpec.pal, att.lW);
           if (finderScore < 0.65 && best) continue;
 
           const tileBlobs = new Array(16).fill(null);
@@ -1845,6 +1873,7 @@
     // 2) Fast path for clean digital Single-QR
     let best = decodeSinglePanelFromCtx(ctx, w, h, 0, w, outputMime);
 
+    let rectifiedCanvas = null;
     // 3) Phone-Camera Perspective Rectifier fallback (handles 3000x4000 rotated/tilted/shadowed photos!)
     if (!best || best.recoveredTiles === 0) {
       const det = detectFinderCenters(imgEl);
@@ -1853,6 +1882,7 @@
         const panels = triplets
           .map(tr => rectifyTripletToPanel(fullData, w, h, tr, det.bin, det.sw, det.sh, det.scale))
           .filter(Boolean);
+        if (panels.length >= 1) rectifiedCanvas = panels[0].ctx.canvas;
         if (panels.length === 2) {
           const leftP = decodePreRectifiedPanel(panels[0], outputMime);
           const rightP = decodePreRectifiedPanel(panels[1], outputMime);
@@ -1904,10 +1934,30 @@
     }
 
     if (!best || best.recoveredTiles === 0) {
-      const diag = best
-        ? (' [diag: ' + w + 'x' + h + ', method=' + best.method + ', n=' + best.gridSize + ', layers=' + best.decodedLayers + '/' + (best.totalLayers || 4) + ', err=' + best.meanErr.toFixed(1) + ']')
-        : (' [diag: ' + w + 'x' + h + ']');
-      throw new Error('Could not decode any image layers from this QR code. Hold camera flat, avoid glare, and include the full QR + bottom calibration bar.' + diag);
+      // Never dead-end with a bare error: return the best rectified QR preview + layer diagnostics!
+      const previewCanvas = rectifiedCanvas || canvas;
+      const previewBlob = await canvasToBlob(previewCanvas, 'image/png', 0.92);
+      return {
+        method: best ? best.method : 'Camera Capture',
+        gridSize: best ? best.gridSize : 0,
+        version: best ? best.version : 0,
+        panelCount: 1,
+        decodedLayers: best ? best.decodedLayers : 0,
+        totalLayers: best ? (best.totalLayers || 4) : 4,
+        recoveredTiles: 0,
+        isPartialFallback: true,
+        isStreamMode: false,
+        isUrlMode: false,
+        layout: 'Unrecovered',
+        mime: outputMime,
+        meanErr: best ? best.meanErr : 99,
+        tileBlobs: new Array(16).fill(null),
+        layerResults: best ? best.layerResults : LAYER_META_16.map(m => ({ name: m.name, hex: m.hex, ok: false, tileCount: 0, bytes: 0 })),
+        imageBlob: previewBlob,
+        imageCanvas: previewCanvas,
+        width: previewCanvas.width,
+        height: previewCanvas.height,
+      };
     }
 
     if (best.isStreamMode) {
