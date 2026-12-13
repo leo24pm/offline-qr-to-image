@@ -50,6 +50,31 @@
     { key: 'black', name: 'Layer 4 (Bit 0)', bit: 0, color: [31, 41, 55],   hex: '#94A3B8' },
   ];
 
+  // Compatible palettes for 16-color-qr-code (2, 4, 8, 16 colors) — both new CMYK & legacy sRGB
+  const PALETTE_2 = [[255, 255, 255], [0, 0, 0]];
+  const PALETTE_4 = [[255, 255, 255], [38, 191, 240], [235, 31, 148], [0, 0, 0]];
+  const PALETTE_8 = [
+    [255, 255, 255], [38, 191, 240], [235, 31, 148], [35, 23, 139],
+    [245, 187, 23], [37, 180, 24], [230, 29, 15], [0, 0, 0],
+  ];
+  const LEGACY_PALETTE_16 = [
+    [215, 0, 0], [0, 172, 199], [255, 165, 48], [0, 0, 221],
+    [152, 255, 0], [108, 0, 79], [0, 253, 207], [88, 59, 0],
+    [188, 183, 255], [2, 136, 0], [255, 127, 209], [0, 87, 89],
+    [161, 117, 106], [140, 60, 255], [149, 181, 120], [192, 4, 185],
+  ];
+  const CQR_PALETTES = [
+    { mode: 16, name: 'CMYK-16',   pal: PALETTE_16,                    layers: LAYER_META_16 },
+    { mode: 8,  name: 'CMYK-8',    pal: PALETTE_8,                     layers: LAYER_META_16.slice(0, 3).map((m, i) => ({ ...m, bit: 2 - i })) },
+    { mode: 4,  name: 'CMYK-4',    pal: PALETTE_4,                     layers: LAYER_META_16.slice(0, 2).map((m, i) => ({ ...m, bit: 1 - i })) },
+    { mode: 2,  name: 'BW-2',      pal: PALETTE_2,                     layers: [{ ...LAYER_META_16[3], name: 'Layer 1 (B&W)', bit: 0 }] },
+    { mode: 16, name: 'Legacy-16', pal: LEGACY_PALETTE_16,             layers: LAYER_META_16 },
+    { mode: 8,  name: 'Legacy-8',  pal: LEGACY_PALETTE_16.slice(0, 8), layers: LAYER_META_16.slice(0, 3).map((m, i) => ({ ...m, bit: 2 - i })) },
+    { mode: 4,  name: 'Legacy-4',  pal: LEGACY_PALETTE_16.slice(0, 4), layers: LAYER_META_16.slice(0, 2).map((m, i) => ({ ...m, bit: 1 - i })) },
+  ];
+  const CQR_PACK_PREFIX = 'CQR1|';
+  const CQR_EMPTY = 'CQR_EMPTY';
+
   // Calibration bar geometry in QR-module units (below the bottom edge of the QR square)
   const CAL_GAP_MOD = 1.5;
   const CAL_H_MOD = 2.0;
@@ -893,8 +918,9 @@
     return 21 + 4 * (version - 1);
   }
 
-  function sampleCalibrationBar(fullCtx, fullW, fullH, qrRect, n) {
-    if (!qrRect) return null;
+  function sampleCalibrationBar(fullCtx, fullW, fullH, qrRect, n, numColors) {
+    const m = numColors || 16;
+    if (!qrRect || m <= 2) return null;
     const mod = qrRect.w / n;
     const barY0 = Math.round(qrRect.y + qrRect.h + CAL_GAP_MOD * mod);
     const barY1 = Math.round(qrRect.y + qrRect.h + (CAL_GAP_MOD + CAL_H_MOD) * mod);
@@ -906,9 +932,9 @@
     const sData = strip.data;
     const sw = strip.width, sh = strip.height;
     const measured = [];
-    for (let k = 0; k < 16; k++) {
-      const x0 = (k * sw) / 16;
-      const x1 = ((k + 1) * sw) / 16;
+    for (let k = 0; k < m; k++) {
+      const x0 = (k * sw) / m;
+      const x1 = ((k + 1) * sw) / m;
       const cx0 = Math.max(0, Math.round(x0 + 0.25 * (x1 - x0)));
       const cx1 = Math.min(sw, Math.max(cx0 + 1, Math.round(x0 + 0.75 * (x1 - x0))));
       const rs = [], gs = [], bs = [];
@@ -921,11 +947,11 @@
       measured.push([medianOf(rs), medianOf(gs), medianOf(bs)]);
     }
     const luma = rgb => 0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2];
-    if (luma(measured[0]) - luma(measured[15]) < 35) return null;
+    if (luma(measured[0]) - luma(measured[m - 1]) < 35) return null;
     return measured;
   }
 
-  function sampleAndClassify(imgData, n, normalizeWb, measuredPalette) {
+  function sampleAndClassify(imgData, n, normalizeWb, measuredPalette, basePalette) {
     const { data, width: w, height: h } = imgData;
     const sampled = new Float32Array(n * n * 3);
     for (let r = 0; r < n; r++) {
@@ -950,7 +976,7 @@
       }
     }
 
-    const activePalette = measuredPalette || PALETTE_16;
+    const activePalette = measuredPalette || basePalette || PALETTE_16;
     if (normalizeWb && !measuredPalette) {
       const wr = [], wg = [], wb = [];
       const corners = [[0, 0], [0, n - 7], [n - 7, 0]];
@@ -985,17 +1011,18 @@
     const finderScore = fMatch / Math.max(1, fTotal);
 
     const palLab = activePalette.map(rgb => rgbToLab(rgb[0], rgb[1], rgb[2]));
+    const maxIdx = activePalette.length - 1;
     const indices = new Uint8Array(n * n);
     let errSum = 0, errCnt = 0;
 
     for (let i = 0; i < n * n; i++) {
       if (finderScore >= 0.80 && structMask[i]) {
-        indices[i] = structBits[i] ? 15 : 0;
+        indices[i] = structBits[i] ? maxIdx : 0;
         continue;
       }
       const lab = rgbToLab(sampled[i * 3], sampled[i * 3 + 1], sampled[i * 3 + 2]);
       let bestK = 0, bestD2 = 1e18;
-      for (let k = 0; k < 16; k++) {
+      for (let k = 0; k < palLab.length; k++) {
         const dL = lab[0] - palLab[k][0];
         const da = lab[1] - palLab[k][1];
         const db = lab[2] - palLab[k][2];
@@ -1033,9 +1060,97 @@
     }
     const res = global.jsQR(rgba, total, total, { inversionAttempts: 'dontInvert' });
     if (res && res.binaryData && res.binaryData.length) {
-      return { ok: true, bytes: new Uint8Array(res.binaryData) };
+      return { ok: true, bytes: new Uint8Array(res.binaryData), text: typeof res.data === 'string' ? res.data : '' };
     }
-    return { ok: false, bytes: null };
+    return { ok: false, bytes: null, text: '' };
+  }
+
+  function extractImageUriFromText(rawText) {
+    const s = String(rawText || '').trim();
+    if (!s) return '';
+    if (s.indexOf('data:image/') === 0) return s;
+    const m = s.match(/data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]+/);
+    if (m) return m[0];
+    if (/^https?:\/\/\S+/i.test(s)) return s;
+    return '';
+  }
+
+  function unpackCqrUrlEntries(layerTexts) {
+    const entries = [];
+    const usesPack = layerTexts.some(t => t && (t.startsWith(CQR_PACK_PREFIX) || t === CQR_EMPTY));
+    if (!usesPack) {
+      layerTexts.forEach((t, i) => {
+        const uri = extractImageUriFromText(t);
+        if (uri) entries.push({ index: i + 1, uri });
+      });
+      return entries;
+    }
+    for (const t of layerTexts) {
+      if (!t || t === CQR_EMPTY) continue;
+      if (t.startsWith(CQR_PACK_PREFIX)) {
+        const body = t.slice(CQR_PACK_PREFIX.length);
+        for (const line of body.split('\n')) {
+          const sep = line.indexOf(':');
+          if (sep === -1) continue;
+          const idx = parseInt(line.slice(0, sep), 10);
+          if (isNaN(idx) || idx < 1 || idx > 16) continue;
+          const val = line.slice(sep + 1).replace(/\\n/g, '\n').replace(/\\\\/g, '\\');
+          const uri = extractImageUriFromText(val);
+          if (uri) entries.push({ index: idx, uri });
+        }
+      } else {
+        const uri = extractImageUriFromText(t);
+        if (uri) entries.push({ index: entries.length + 1, uri });
+      }
+    }
+    entries.sort((a, b) => a.index - b.index);
+    return entries;
+  }
+
+  function autoGridForCount(count) {
+    if (count <= 1) return '1x1';
+    if (count === 2) return '2x1';
+    if (count === 3) return '3x1';
+    if (count === 4) return '2x2';
+    if (count <= 6) return '3x2';
+    if (count <= 8) return '4x2';
+    if (count === 9) return '3x3';
+    if (count <= 12) return '4x3';
+    return '4x4';
+  }
+
+  async function stitchUrlEntriesToImage(entries, layoutStr, outputMime) {
+    const useLayout = layoutStr && layoutStr !== 'auto' ? layoutStr : autoGridForCount(entries.length);
+    const grid = parseGrid(useLayout);
+    const totalSlots = grid.cols * grid.rows;
+    const loaded = [];
+    let firstImg = null;
+    for (let i = 0; i < entries.length; i++) {
+      try {
+        const img = await loadImageFromSrc(entries[i].uri);
+        loaded.push({ slot: entries[i].index - 1, img, uri: entries[i].uri });
+        if (!firstImg) firstImg = img;
+      } catch (_) {}
+    }
+    if (!firstImg) throw new Error('Found ' + entries.length + ' URL(s) in QR, but none could be loaded as an image.');
+    const tw = firstImg.naturalWidth || firstImg.width || 64;
+    const th = firstImg.naturalHeight || firstImg.height || 64;
+    const c = document.createElement('canvas');
+    c.width = tw * grid.cols;
+    c.height = th * grid.rows;
+    const ctx = c.getContext('2d');
+    ctx.imageSmoothingEnabled = false;
+    ctx.fillStyle = '#0b0f17';
+    ctx.fillRect(0, 0, c.width, c.height);
+    for (let i = 0; i < loaded.length; i++) {
+      const slot = loaded[i].slot < totalSlots ? loaded[i].slot : i;
+      if (slot >= totalSlots) continue;
+      const col = slot % grid.cols;
+      const row = Math.floor(slot / grid.cols);
+      ctx.drawImage(loaded[i].img, col * tw, row * th, tw, th);
+    }
+    const blob = await canvasToBlob(c, outputMime, 0.96);
+    return { canvas: c, blob, width: c.width, height: c.height, layout: useLayout, loadedCount: loaded.length };
   }
 
   async function stitchTilesToImage(tileBlobs, layoutStr, outputMime) {
@@ -1134,79 +1249,102 @@
       }
 
       for (const n of candidateNs) {
-        const measuredPal = att.useCal ? sampleCalibrationBar(ctx, fullW, fullH, att.qrRect, n) : null;
-        if (att.useCal && !measuredPal) continue;
+        // Fast path: 16-color OS/OQ or CQR1| on CMYK-16 first; if 0 layers decoded, try 8/4/2 & Legacy palettes
+        for (let pIdx = 0; pIdx < CQR_PALETTES.length; pIdx++) {
+          const palSpec = CQR_PALETTES[pIdx];
+          if (att.useCal && palSpec.name.startsWith('Legacy')) continue;
+          const measuredPal = att.useCal ? sampleCalibrationBar(ctx, fullW, fullH, att.qrRect, n, palSpec.mode) : null;
+          if (att.useCal && !measuredPal) continue;
 
-        const { indices, meanErr, finderScore } = sampleAndClassify(att.img, n, att.wb, measuredPal);
-        if (finderScore < 0.68 && best) continue;
+          const { indices, meanErr, finderScore } = sampleAndClassify(att.img, n, att.wb, measuredPal, palSpec.pal);
+          if (finderScore < 0.68 && best) continue;
 
-        const tileBlobs = new Array(16).fill(null);
-        const streamChunks = {};
-        let isStreamMode = false;
-        let expectedTotalChunks = 4;
-        const layerResults = [];
-        let decodedLayers = 0;
-        let recoveredTiles = 0;
-        let detectedLayout = 'Full Stream';
-        let detectedMime = outputMime;
+          const tileBlobs = new Array(16).fill(null);
+          const streamChunks = {};
+          const rawLayerTexts = [];
+          let isStreamMode = false;
+          let expectedTotalChunks = 4;
+          const layerResults = [];
+          let decodedLayers = 0;
+          let recoveredTiles = 0;
+          let detectedLayout = 'Full Stream';
+          let detectedMime = outputMime;
 
-        for (let l = 0; l < 4; l++) {
-          const meta = LAYER_META_16[l];
-          const mat = new Uint8Array(n * n);
-          for (let i = 0; i < n * n; i++) mat[i] = (indices[i] >> meta.bit) & 1;
-          const dec = decodeBinaryMatrixRaw(mat, n);
-          const streamParsed = dec.ok ? unpackStreamLayer(dec.bytes) : null;
-          if (streamParsed) {
-            isStreamMode = true;
-            decodedLayers++;
-            detectedMime = streamParsed.mime;
-            expectedTotalChunks = streamParsed.totalChunks;
-            streamChunks[streamParsed.chunkIdx] = streamParsed.bytes;
-            layerResults.push({ name: meta.name, hex: meta.hex, ok: true, tileCount: 4, bytes: dec.bytes.length, chunkIdx: streamParsed.chunkIdx });
-            continue;
-          }
-          const tileParsed = dec.ok ? unpackLayerBinary(dec.bytes) : null;
-          if (tileParsed) {
-            decodedLayers++;
-            detectedLayout = tileParsed.layout;
-            detectedMime = tileParsed.mime;
-            for (const t of tileParsed.tiles) {
-              if (!tileBlobs[t.index]) {
-                tileBlobs[t.index] = t.blob;
-                recoveredTiles++;
-              }
+          for (let l = 0; l < palSpec.layers.length; l++) {
+            const meta = palSpec.layers[l];
+            const mat = new Uint8Array(n * n);
+            for (let i = 0; i < n * n; i++) mat[i] = (indices[i] >> meta.bit) & 1;
+            const dec = decodeBinaryMatrixRaw(mat, n);
+            const streamParsed = (palSpec.mode === 16 && dec.ok) ? unpackStreamLayer(dec.bytes) : null;
+            if (streamParsed) {
+              isStreamMode = true;
+              decodedLayers++;
+              detectedMime = streamParsed.mime;
+              expectedTotalChunks = streamParsed.totalChunks;
+              streamChunks[streamParsed.chunkIdx] = streamParsed.bytes;
+              layerResults.push({ name: meta.name, hex: meta.hex, ok: true, tileCount: 4, bytes: dec.bytes.length, chunkIdx: streamParsed.chunkIdx });
+              continue;
             }
-            layerResults.push({ name: meta.name, hex: meta.hex, ok: true, tileCount: tileParsed.tiles.length, bytes: dec.bytes.length });
-          } else {
-            layerResults.push({ name: meta.name, hex: meta.hex, ok: false, tileCount: 0, bytes: 0 });
+            const tileParsed = (palSpec.mode === 16 && dec.ok) ? unpackLayerBinary(dec.bytes) : null;
+            if (tileParsed) {
+              decodedLayers++;
+              detectedLayout = tileParsed.layout;
+              detectedMime = tileParsed.mime;
+              for (const t of tileParsed.tiles) {
+                if (!tileBlobs[t.index]) {
+                  tileBlobs[t.index] = t.blob;
+                  recoveredTiles++;
+                }
+              }
+              layerResults.push({ name: meta.name, hex: meta.hex, ok: true, tileCount: tileParsed.tiles.length, bytes: dec.bytes.length });
+              continue;
+            }
+            if (dec.ok && dec.text) {
+              decodedLayers++;
+              rawLayerTexts.push(dec.text);
+              layerResults.push({ name: meta.name, hex: meta.hex, ok: true, tileCount: 1, bytes: dec.bytes.length });
+            } else {
+              rawLayerTexts.push('');
+              layerResults.push({ name: meta.name, hex: meta.hex, ok: false, tileCount: 0, bytes: 0 });
+            }
           }
-        }
 
-        const effectiveUnits = isStreamMode ? (decodedLayers * 4) : recoveredTiles;
-        const score = decodedLayers * 30 + effectiveUnits * 5 + finderScore * 15 - meanErr * 0.4;
-        if (score > bestScore) {
-          bestScore = score;
-          best = {
-            method: att.name,
-            gridSize: n,
-            version: Math.floor((n - 21) / 4) + 1,
-            decodedLayers,
-            recoveredTiles: effectiveUnits,
-            isStreamMode,
-            expectedTotalChunks,
-            streamChunks,
-            layout: isStreamMode ? 'Full Stream' : detectedLayout,
-            mime: detectedMime,
-            meanErr,
-            tileBlobs,
-            layerResults,
-            aligned,
-          };
-        }
+          const urlEntries = (!isStreamMode && recoveredTiles === 0 && rawLayerTexts.some(Boolean))
+            ? unpackCqrUrlEntries(rawLayerTexts)
+            : [];
+          const isUrlMode = urlEntries.length > 0;
+          const totalL = palSpec.layers.length;
+          const effectiveUnits = isStreamMode ? (decodedLayers * 4) : (isUrlMode ? urlEntries.length : recoveredTiles);
+          const score = (decodedLayers / totalL) * 120 + effectiveUnits * 5 + finderScore * 15 - meanErr * 0.4;
 
-        if (decodedLayers === 4 && meanErr < 15) break;
+          if (score > bestScore && (effectiveUnits > 0 || !best)) {
+            bestScore = score;
+            best = {
+              method: att.name + ' • ' + palSpec.name,
+              gridSize: n,
+              version: Math.floor((n - 21) / 4) + 1,
+              decodedLayers,
+              totalLayers: totalL,
+              recoveredTiles: effectiveUnits,
+              isStreamMode,
+              isUrlMode,
+              urlEntries,
+              expectedTotalChunks,
+              streamChunks,
+              layout: isStreamMode ? 'Full Stream' : (isUrlMode ? autoGridForCount(urlEntries.length) : detectedLayout),
+              mime: detectedMime,
+              meanErr,
+              tileBlobs,
+              layerResults,
+              aligned,
+            };
+          }
+
+          if (decodedLayers === totalL && effectiveUnits > 0 && meanErr < 15) break;
+        }
+        if (best && best.decodedLayers === best.totalLayers && best.recoveredTiles > 0 && best.meanErr < 15) break;
       }
-      if (best && best.decodedLayers === 4 && best.meanErr < 15) break;
+      if (best && best.decodedLayers === best.totalLayers && best.recoveredTiles > 0 && best.meanErr < 15) break;
     }
     return best;
   }
@@ -1323,6 +1461,19 @@
       };
     }
 
+    if (best.isUrlMode) {
+      const stitchedUrl = await stitchUrlEntriesToImage(best.urlEntries, 'auto', outputMime);
+      return {
+        ...best,
+        panelCount: 1,
+        layout: stitchedUrl.layout,
+        imageBlob: stitchedUrl.blob,
+        imageCanvas: stitchedUrl.canvas,
+        width: stitchedUrl.width,
+        height: stitchedUrl.height,
+      };
+    }
+
     const stitched = await stitchTilesToImage(best.tileBlobs, best.layout, outputMime);
     return {
       ...best,
@@ -1388,5 +1539,6 @@
     splitCanvasInto16,
     encodeStackedColorQr,
     decodeStackedColorQr,
+    stitchUrlEntriesToImage,
   };
 })(window);

@@ -296,7 +296,22 @@ footer.site-footer a:hover{text-decoration:underline}
             <strong class="mono" id="decSummary">Decoded</strong>
             <div class="meta mono" id="decMeta"></div>
           </div>
-          <span id="decBadge" class="pill ok">16 / 16 TILES</span>
+          <div class="row">
+            <select id="decLayoutSel" class="hidden" aria-label="Stitched grid layout" style="width:auto;padding:5px 8px;font-size:12px">
+              <option value="auto" selected>Grid: Auto</option>
+              <option value="1x1">1 x 1</option>
+              <option value="2x1">2 x 1</option>
+              <option value="2x2">2 x 2</option>
+              <option value="4x2">4 x 2</option>
+              <option value="3x3">3 x 3</option>
+              <option value="4x4">4 x 4</option>
+              <option value="2x8">2 x 8</option>
+              <option value="8x2">8 x 2</option>
+              <option value="1x16">1 x 16</option>
+              <option value="16x1">16 x 1</option>
+            </select>
+            <span id="decBadge" class="pill ok">16 / 16 TILES</span>
+          </div>
         </div>
 
         <div class="preview-box">
@@ -357,6 +372,7 @@ footer.site-footer a:hover{text-decoration:underline}
     decBlob: null,
     decUrl: '',
     decDataUri: '',
+    decUrlEntries: null,
     toastTimer: null,
   };
 
@@ -542,7 +558,13 @@ footer.site-footer a:hover{text-decoration:underline}
       $('decSummary').textContent = 'Image Reconstructed (' + res.width + '×' + res.height + ' • ' + fmtBytes(res.imageBlob.size) + ')';
       $('decMeta').textContent = res.method + ' • QR V' + res.version + ' (' + res.gridSize + '×' + res.gridSize + ') • Layout ' + res.layout + ' • ΔE ' + res.meanErr.toFixed(1);
       const totL = res.totalLayers || 4;
-      $('decBadge').textContent = res.isStreamMode ? (res.decodedLayers + ' / ' + totL + ' LAYERS') : (res.recoveredTiles + ' / 16 TILES');
+      State.decUrlEntries = res.isUrlMode ? res.urlEntries : null;
+      $('decLayoutSel').classList.toggle('hidden', !res.isUrlMode);
+      if (res.isUrlMode) $('decLayoutSel').value = 'auto';
+
+      $('decBadge').textContent = res.isStreamMode
+        ? (res.decodedLayers + ' / ' + totL + ' LAYERS')
+        : (res.isUrlMode ? (res.urlEntries.length + ' IMAGE URL' + (res.urlEntries.length === 1 ? '' : 'S')) : (res.recoveredTiles + ' / 16 TILES'));
       $('decBadge').className = 'pill ' + (res.decodedLayers === totL ? 'ok' : 'warn');
       $('decLayersBadge').textContent = res.decodedLayers + ' / ' + totL + ' Layers';
 
@@ -553,13 +575,22 @@ footer.site-footer a:hover{text-decoration:underline}
         div.className = 'layer-item';
         div.innerHTML =
           '<span><strong style="color:' + lr.hex + '">&bull;</strong> ' + lr.name + '</span>' +
-          '<span class="pill ' + (lr.ok ? 'ok' : 'err') + '">' + (lr.ok ? (res.isStreamMode ? (lr.bytes + ' B chunk') : (lr.tileCount + ' tiles • ' + lr.bytes + ' B')) : 'FAILED') + '</span>';
+          '<span class="pill ' + (lr.ok ? 'ok' : 'err') + '">' + (lr.ok ? (res.isStreamMode ? (lr.bytes + ' B chunk') : (lr.bytes + ' B')) : 'FAILED') + '</span>';
         lList.appendChild(div);
       });
 
       const dtGrid = $('decTilesGrid');
       dtGrid.innerHTML = '';
-      if (!res.isStreamMode) {
+      if (res.isUrlMode && res.urlEntries) {
+        res.urlEntries.forEach(ent => {
+          const card = document.createElement('div');
+          card.className = 'tile';
+          card.innerHTML =
+            '<div class="row"><strong class="mono">URL #' + ent.index + '</strong><span class="pill ok">' + ent.uri.length + ' ch</span></div>' +
+            '<div class="tile-img"><img src="' + ent.uri + '" alt="URL tile ' + ent.index + '"></div>';
+          dtGrid.appendChild(card);
+        });
+      } else if (!res.isStreamMode) {
         res.tileBlobs.forEach((tb, idx) => {
           const card = document.createElement('div');
           card.className = 'tile';
@@ -713,6 +744,19 @@ footer.site-footer a:hover{text-decoration:underline}
       toast('Downloaded 16_parts.zip');
     });
 
+    $('decLayoutSel').addEventListener('change', async () => {
+      if (!State.decUrlEntries || !State.decUrlEntries.length) return;
+      try {
+        const st = await E.stitchUrlEntriesToImage(State.decUrlEntries, $('decLayoutSel').value, State.mime);
+        if (State.decUrl) URL.revokeObjectURL(State.decUrl);
+        State.decBlob = st.blob;
+        State.decUrl = URL.createObjectURL(st.blob);
+        State.decDataUri = await E.blobToDataUrl(st.blob);
+        $('decImg').src = State.decUrl;
+        $('decSummary').textContent = 'Image Reconstructed (' + st.width + '×' + st.height + ' • ' + fmtBytes(st.blob.size) + ')';
+        toast('Re-stitched as ' + st.layout);
+      } catch (err) { showErr('Stitch Error: ' + (err.message || err)); }
+    });
     $('btnDlImg').addEventListener('click', () => {
       if (State.decBlob) { downloadBlob(State.decBlob, 'decoded_image.' + State.ext); toast('Downloaded decoded_image.' + State.ext); }
     });
