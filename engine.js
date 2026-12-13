@@ -94,9 +94,9 @@
   const MAX_LAYER_BYTES = { L: 2944, M: 2322, Q: 1656, H: 1266 };
 
   const PRESETS = {
-    balanced: { label: '14,976 B • Balanced Print-Safe (15% EC)', ec: 'M', totalTarget: 14976 },
-    detail:   { label: '14,976 B • Larger Modules (7% EC)',       ec: 'L', totalTarget: 14976 },
-    single:   { label: '11,740 B • Single 16-Color QR (7% EC)',   ec: 'L', totalTarget: 11740 },
+    detail:   { label: 'Max Detail (7% EC • 11,740 B)',        ec: 'L', totalTarget: 11740 },
+    balanced: { label: 'Balanced Print-Safe (15% EC • 9,250 B)', ec: 'M', totalTarget: 9250 },
+    durable:  { label: 'Bad Printer / Max EC (30% EC • 5,030 B)', ec: 'H', totalTarget: 5030 },
   };
 
   function clamp(v, lo, hi) { return v < lo ? lo : (v > hi ? hi : v); }
@@ -749,26 +749,23 @@
     }
   }
 
-  // ---- STACK FULL 1-BIT WEBP INTO 1 SINGLE PNG (1 QR up to 11.7KB, or Dual-Stack 16-Color QR Card for 14,976 B) ----
+  // ---- STACK FULL 1-BIT WEBP INTO 1 SINGLE 16-COLOR QR CODE ----
   async function encodeStackedColorQr(imageBlob, mime, ecLevel) {
     if (!imageBlob) throw new Error('Expected encoded 1-bit image blob');
-    const ec = ['L', 'M', 'Q', 'H'].includes(ecLevel) ? ecLevel : 'M';
+    const ec = ['L', 'M', 'Q', 'H'].includes(ecLevel) ? ecLevel : 'L';
     const maxLayer = MAX_LAYER_BYTES[ec];
     const rawBytes = await blobToBytes(imageBlob);
 
     const singleCap = (maxLayer - 6) * 4;
-    const dualCap = (maxLayer - 6) * 8;
-    const panelCount = rawBytes.length <= singleCap ? 1 : 2;
-    if (rawBytes.length > dualCap) {
-      throw new Error('Image (' + rawBytes.length + ' B) exceeds Dual 16-Color QR V40-' + ec + ' capacity (' + dualCap + ' B)');
+    if (rawBytes.length > singleCap) {
+      throw new Error('Image (' + rawBytes.length + ' B) exceeds 16-Color QR V40-' + ec + ' capacity (' + singleCap + ' B)');
     }
 
-    const totalChunks = panelCount * 4;
-    const layerPackets = packStreamLayers(rawBytes, mime, totalChunks);
+    const layerPackets = packStreamLayers(rawBytes, mime, 4);
 
-    // Find shared QR version across all layers
+    // Find shared QR version across all 4 physical layers
     let maxVersion = 1;
-    for (let l = 0; l < totalChunks; l++) {
+    for (let l = 0; l < 4; l++) {
       const { version } = makeBinaryQrMatrix(layerPackets[l], 0, ec);
       if (version > maxVersion) maxVersion = version;
     }
@@ -777,14 +774,8 @@
     const n = 21 + 4 * (maxVersion - 1);
 
     const border = 4;
-    const gap = 4;
-    const boxSize = panelCount === 1
-      ? Math.max(6, Math.min(14, Math.round(1150 / (n + 2 * border))))
-      : Math.max(6, Math.min(10, Math.round(920 / (n + 2 * border))));
-
-    const totalW = panelCount === 1
-      ? (n + 2 * border) * boxSize
-      : (2 * n + 2 * border + gap) * boxSize;
+    const boxSize = Math.max(6, Math.min(14, Math.round(1150 / (n + 2 * border))));
+    const totalW = (n + 2 * border) * boxSize;
     const totalH = Math.round((n + border + CAL_BOTTOM_BORDER) * boxSize);
 
     const canvas = document.createElement('canvas');
@@ -794,16 +785,13 @@
     ctx.fillStyle = '#FFFFFF';
     ctx.fillRect(0, 0, totalW, totalH);
 
-    drawColorQrPanel(ctx, matrices.slice(0, 4), n, border * boxSize, border * boxSize, boxSize);
-    if (panelCount === 2) {
-      drawColorQrPanel(ctx, matrices.slice(4, 8), n, (border + n + gap) * boxSize, border * boxSize, boxSize);
-    }
+    drawColorQrPanel(ctx, matrices, n, border * boxSize, border * boxSize, boxSize);
 
     const blob = await canvasToBlob(canvas, 'image/png', 1);
     return {
       blob,
       canvas,
-      panelCount,
+      panelCount: 1,
       version: maxVersion,
       gridSize: n,
       ec,
@@ -1191,6 +1179,342 @@
     return { canvas: c, blob, width: c.width, height: c.height };
   }
 
+  // ---- PURE-JS PHONE CAMERA PERSPECTIVE RECTIFIER (FINDER + ALIGNMENT HOMOGRAPHY) ----
+  // Finds 3 corner 7x7 finder patterns (or 6 for Dual-QR cards) under uneven lighting/shadows,
+  // refines the 4th corner via the bottom-right 5x5 alignment pattern, and perspective-warps
+  // both the QR square AND the bottom 16-swatch calibration bar to exact module coordinates.
+  function solveHomography(srcPts, dstPts) {
+    // Solve 8x8 linear system mapping dst (x,y) -> src (u,v) for inverse warping
+    const A = [];
+    const b = [];
+    for (let i = 0; i < 4; i++) {
+      const x = dstPts[i][0], y = dstPts[i][1];
+      const u = srcPts[i][0], v = srcPts[i][1];
+      A.push([x, y, 1, 0, 0, 0, -u * x, -u * y]); b.push(u);
+      A.push([0, 0, 0, x, y, 1, -v * x, -v * y]); b.push(v);
+    }
+    const n = 8;
+    for (let col = 0; col < n; col++) {
+      let maxRow = col;
+      for (let r = col + 1; r < n; r++) {
+        if (Math.abs(A[r][col]) > Math.abs(A[maxRow][col])) maxRow = r;
+      }
+      if (Math.abs(A[maxRow][col]) < 1e-10) return null;
+      const tmpA = A[col]; A[col] = A[maxRow]; A[maxRow] = tmpA;
+      const tmpB = b[col]; b[col] = b[maxRow]; b[maxRow] = tmpB;
+      const piv = A[col][col];
+      for (let j = col; j < n; j++) A[col][j] /= piv;
+      b[col] /= piv;
+      for (let r = 0; r < n; r++) {
+        if (r === col) continue;
+        const f = A[r][col];
+        for (let j = col; j < n; j++) A[r][j] -= f * A[col][j];
+        b[r] -= f * b[col];
+      }
+    }
+    return [b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], 1];
+  }
+
+  function applyHomography(H, x, y) {
+    const d = H[6] * x + H[7] * y + H[8];
+    return [(H[0] * x + H[1] * y + H[2]) / d, (H[3] * x + H[4] * y + H[5]) / d];
+  }
+
+  function warpPerspectiveToCanvas(srcData, srcW, srcH, H, outW, outH) {
+    const outCanvas = document.createElement('canvas');
+    outCanvas.width = outW;
+    outCanvas.height = outH;
+    const octx = outCanvas.getContext('2d', { willReadFrequently: true });
+    const outImg = octx.createImageData(outW, outH);
+    const dst = outImg.data;
+    const sd = srcData.data;
+
+    for (let y = 0; y < outH; y++) {
+      for (let x = 0; x < outW; x++) {
+        const d = H[6] * x + H[7] * y + H[8];
+        const sx = (H[0] * x + H[1] * y + H[2]) / d;
+        const sy = (H[3] * x + H[4] * y + H[5]) / d;
+        const op = (y * outW + x) * 4;
+        if (sx < 0 || sy < 0 || sx >= srcW - 1 || sy >= srcH - 1) {
+          dst[op] = 255; dst[op + 1] = 255; dst[op + 2] = 255; dst[op + 3] = 255;
+          continue;
+        }
+        const x0 = sx | 0, y0 = sy | 0;
+        const fx = sx - x0, fy = sy - y0;
+        const w00 = (1 - fx) * (1 - fy), w10 = fx * (1 - fy), w01 = (1 - fx) * fy, w11 = fx * fy;
+        const p00 = (y0 * srcW + x0) * 4;
+        const p10 = p00 + 4;
+        const p01 = p00 + srcW * 4;
+        const p11 = p01 + 4;
+        dst[op]     = (sd[p00] * w00 + sd[p10] * w10 + sd[p01] * w01 + sd[p11] * w11) | 0;
+        dst[op + 1] = (sd[p00 + 1] * w00 + sd[p10 + 1] * w10 + sd[p01 + 1] * w01 + sd[p11 + 1] * w11) | 0;
+        dst[op + 2] = (sd[p00 + 2] * w00 + sd[p10 + 2] * w10 + sd[p01 + 2] * w01 + sd[p11 + 2] * w11) | 0;
+        dst[op + 3] = 255;
+      }
+    }
+    octx.putImageData(outImg, 0, 0);
+    return { canvas: outCanvas, ctx: octx, imgData: outImg };
+  }
+
+  function adaptiveBinarize(imgData) {
+    const { data, width: w, height: h } = imgData;
+    const gray = new Uint8Array(w * h);
+    const integ = new Float64Array((w + 1) * (h + 1));
+    for (let y = 0; y < h; y++) {
+      let rowSum = 0;
+      const rOff = y * w;
+      const iOff = (y + 1) * (w + 1);
+      const pOff = y * (w + 1);
+      for (let x = 0; x < w; x++) {
+        const p = (rOff + x) * 4;
+        const g = (0.299 * data[p] + 0.587 * data[p + 1] + 0.114 * data[p + 2]) | 0;
+        gray[rOff + x] = g;
+        rowSum += g;
+        integ[iOff + x + 1] = integ[pOff + x + 1] + rowSum;
+      }
+    }
+    const rad = Math.max(8, Math.round(Math.min(w, h) / 22));
+    const bin = new Uint8Array(w * h);
+    for (let y = 0; y < h; y++) {
+      const y0 = Math.max(0, y - rad), y1 = Math.min(h - 1, y + rad);
+      for (let x = 0; x < w; x++) {
+        const x0 = Math.max(0, x - rad), x1 = Math.min(w - 1, x + rad);
+        const area = (y1 - y0 + 1) * (x1 - x0 + 1);
+        const sum = integ[(y1 + 1) * (w + 1) + (x1 + 1)]
+                  - integ[y0 * (w + 1) + (x1 + 1)]
+                  - integ[(y1 + 1) * (w + 1) + x0]
+                  + integ[y0 * (w + 1) + x0];
+        bin[y * w + x] = gray[y * w + x] < (sum / area - 10) ? 1 : 0;
+      }
+    }
+    return bin;
+  }
+
+  function checkFinderRatio(r0, r1, r2, r3, r4) {
+    const total = r0 + r1 + r2 + r3 + r4;
+    if (total < 7) return 0;
+    const u = total / 7.0;
+    const tol = u * 0.55;
+    if (Math.abs(r0 - u) < tol && Math.abs(r1 - u) < tol &&
+        Math.abs(r2 - 3 * u) < tol * 2.2 && Math.abs(r3 - u) < tol && Math.abs(r4 - u) < tol) {
+      return u;
+    }
+    return 0;
+  }
+
+  function verifyVerticalFinder(bin, w, h, cx, cy, estU) {
+    const maxLen = Math.ceil(estU * 4.5);
+    let y = cy;
+    while (y >= 0 && bin[y * w + cx] === 1 && cy - y < maxLen) y--;
+    const top2 = y + 1;
+    let r2 = 0;
+    y = top2;
+    while (y < h && bin[y * w + cx] === 1 && r2 < maxLen * 2) { y++; r2++; }
+    let r3 = 0;
+    while (y < h && bin[y * w + cx] === 0 && r3 < maxLen) { y++; r3++; }
+    let r4 = 0;
+    while (y < h && bin[y * w + cx] === 1 && r4 < maxLen) { y++; r4++; }
+
+    y = top2 - 1;
+    let r1 = 0;
+    while (y >= 0 && bin[y * w + cx] === 0 && r1 < maxLen) { y--; r1++; }
+    let r0 = 0;
+    while (y >= 0 && bin[y * w + cx] === 1 && r0 < maxLen) { y--; r0++; }
+
+    const u = checkFinderRatio(r0, r1, r2, r3, r4);
+    if (!u) return null;
+    return { cy: top2 + r2 * 0.5, u };
+  }
+
+  function detectFinderCenters(imgEl) {
+    const origW = imgEl.naturalWidth || imgEl.width;
+    const origH = imgEl.naturalHeight || imgEl.height;
+    const maxSide = 1000;
+    const scale = Math.min(1, maxSide / Math.max(origW, origH));
+    const sw = Math.max(64, Math.round(origW * scale));
+    const sh = Math.max(64, Math.round(origH * scale));
+
+    const sc = document.createElement('canvas');
+    sc.width = sw; sc.height = sh;
+    const sctx = sc.getContext('2d', { willReadFrequently: true });
+    sctx.drawImage(imgEl, 0, 0, sw, sh);
+    const bin = adaptiveBinarize(sctx.getImageData(0, 0, sw, sh));
+
+    const clusters = [];
+    const stepY = Math.max(1, Math.floor(sh / 400));
+    for (let y = 0; y < sh; y += stepY) {
+      const runs = [];
+      let cur = bin[y * sw], start = 0;
+      for (let x = 1; x < sw; x++) {
+        const v = bin[y * sw + x];
+        if (v !== cur) { runs.push([start, x - start, cur]); cur = v; start = x; }
+      }
+      runs.push([start, sw - start, cur]);
+
+      for (let i = 0; i <= runs.length - 5; i++) {
+        if (!runs[i][2] || runs[i + 1][2] || !runs[i + 2][2] || runs[i + 3][2] || !runs[i + 4][2]) continue;
+        const u = checkFinderRatio(runs[i][1], runs[i + 1][1], runs[i + 2][1], runs[i + 3][1], runs[i + 4][1]);
+        if (!u) continue;
+        const cx = Math.round(runs[i + 2][0] + runs[i + 2][1] * 0.5);
+        const vRes = verifyVerticalFinder(bin, sw, sh, cx, y, u);
+        if (!vRes) continue;
+        const fx = runs[i + 2][0] + runs[i + 2][1] * 0.5;
+        const fy = vRes.cy;
+        const fu = (u + vRes.u) * 0.5;
+
+        let merged = false;
+        for (let k = 0; k < clusters.length; k++) {
+          const cl = clusters[k];
+          if (Math.hypot(cl.x - fx, cl.y - fy) < Math.max(10, cl.u * 3.5)) {
+            cl.x = (cl.x * cl.count + fx) / (cl.count + 1);
+            cl.y = (cl.y * cl.count + fy) / (cl.count + 1);
+            cl.u = (cl.u * cl.count + fu) / (cl.count + 1);
+            cl.count++;
+            merged = true;
+            break;
+          }
+        }
+        if (!merged) clusters.push({ x: fx, y: fy, u: fu, count: 1 });
+      }
+    }
+
+    // Keep strong finder clusters, mapped back to original image coordinates
+    const strong = clusters
+      .filter(c => c.count >= 2)
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 12)
+      .map(c => ({ x: c.x / scale, y: c.y / scale, u: c.u / scale, count: c.count }));
+    return { finders: strong, bin, sw, sh, scale };
+  }
+
+  function orderFinderTriplet(p0, p1, p2) {
+    const d01 = Math.hypot(p0.x - p1.x, p0.y - p1.y);
+    const d12 = Math.hypot(p1.x - p2.x, p1.y - p2.y);
+    const d20 = Math.hypot(p2.x - p0.x, p2.y - p0.y);
+    let tl, a, b;
+    if (d12 >= d01 && d12 >= d20) { tl = p0; a = p1; b = p2; }
+    else if (d20 >= d01 && d20 >= d12) { tl = p1; a = p0; b = p2; }
+    else { tl = p2; a = p0; b = p1; }
+    // Cross product (TR - TL) x (BL - TL) > 0 in screen coords (y down)
+    const cross = (a.x - tl.x) * (b.y - tl.y) - (a.y - tl.y) * (b.x - tl.x);
+    return cross > 0 ? { tl, tr: a, bl: b } : { tl, tr: b, bl: a };
+  }
+
+  function findBestFinderTriplets(finders) {
+    if (finders.length < 3) return [];
+    const triplets = [];
+    for (let i = 0; i < finders.length; i++) {
+      for (let j = i + 1; j < finders.length; j++) {
+        for (let k = j + 1; k < finders.length; k++) {
+          const t = orderFinderTriplet(finders[i], finders[j], finders[k]);
+          const dTop = Math.hypot(t.tr.x - t.tl.x, t.tr.y - t.tl.y);
+          const dLeft = Math.hypot(t.bl.x - t.tl.x, t.bl.y - t.tl.y);
+          const ratio = Math.min(dTop, dLeft) / Math.max(1, Math.max(dTop, dLeft));
+          if (ratio < 0.72) continue;
+          const dot = ((t.tr.x - t.tl.x) * (t.bl.x - t.tl.x) + (t.tr.y - t.tl.y) * (t.bl.y - t.tl.y)) / Math.max(1, dTop * dLeft);
+          if (Math.abs(dot) > 0.35) continue;
+          const avgU = (t.tl.u + t.tr.u + t.bl.u) / 3;
+          const uSpread = Math.max(t.tl.u, t.tr.u, t.bl.u) / Math.max(0.5, Math.min(t.tl.u, t.tr.u, t.bl.u));
+          if (uSpread > 1.7) continue;
+          const estN = ((dTop + dLeft) * 0.5) / avgU + 7;
+          if (estN < 18 || estN > 190) continue;
+          const score = (t.tl.count + t.tr.count + t.bl.count) * ratio * (1 - Math.abs(dot));
+          triplets.push({ ...t, avgU, dTop, dLeft, estN, score, ids: [i, j, k] });
+        }
+      }
+    }
+    triplets.sort((a, b) => b.score - a.score);
+    // Pick up to 2 non-overlapping triplets (for Dual-QR Cards!)
+    const picked = [];
+    const used = new Set();
+    for (const tr of triplets) {
+      if (tr.ids.some(id => used.has(id))) continue;
+      picked.push(tr);
+      tr.ids.forEach(id => used.add(id));
+      if (picked.length === 2) break;
+    }
+    picked.sort((a, b) => a.tl.x - b.tl.x);
+    return picked;
+  }
+
+  function refineBottomRightAlignment(bin, sw, sh, scale, estBrX, estBrY, avgU) {
+    // Search near expected bottom-right 5x5 alignment center for a 1:1:1 dark-light-dark bullseye
+    const cx0 = Math.round(estBrX * scale);
+    const cy0 = Math.round(estBrY * scale);
+    const u = Math.max(1.5, avgU * scale);
+    const rad = Math.max(6, Math.round(u * 4.5));
+    let bestScore = -1, bestX = estBrX, bestY = estBrY;
+    for (let y = Math.max(2, cy0 - rad); y <= Math.min(sh - 3, cy0 + rad); y++) {
+      for (let x = Math.max(2, cx0 - rad); x <= Math.min(sw - 3, cx0 + rad); x++) {
+        if (bin[y * sw + x] !== 1) continue;
+        // Check 5x5 alignment signature: center dark, ring 1u light, ring 2u dark
+        const r1 = Math.max(1, Math.round(u));
+        const r2 = Math.max(2, Math.round(u * 2));
+        if (x - r2 < 0 || x + r2 >= sw || y - r2 < 0 || y + r2 >= sh) continue;
+        let sc = 0;
+        if (bin[y * sw + (x - r1)] === 0) sc++;
+        if (bin[y * sw + (x + r1)] === 0) sc++;
+        if (bin[(y - r1) * sw + x] === 0) sc++;
+        if (bin[(y + r1) * sw + x] === 0) sc++;
+        if (bin[y * sw + (x - r2)] === 1) sc++;
+        if (bin[y * sw + (x + r2)] === 1) sc++;
+        if (bin[(y - r2) * sw + x] === 1) sc++;
+        if (bin[(y + r2) * sw + x] === 1) sc++;
+        if (sc >= 7) {
+          const distPen = Math.hypot(x - cx0, y - cy0) * 0.05;
+          if (sc - distPen > bestScore) {
+            bestScore = sc - distPen;
+            bestX = x / scale;
+            bestY = y / scale;
+          }
+        }
+      }
+    }
+    return bestScore >= 6.5 ? { x: bestX, y: bestY, found: true } : { x: estBrX, y: estBrY, found: false };
+  }
+
+  function rectifyTripletToPanel(srcData, srcW, srcH, triplet, bin, sw, sh, scale) {
+    const version = clamp(Math.round((triplet.estN - 21) / 4) + 1, 1, 40);
+    const n = 21 + 4 * (version - 1);
+    const side = clamp(Math.round(n * 8), 420, 1400);
+    const extH = Math.round(side * 1.28);
+
+    // Finder centers in module coordinates: TL=(3.5, 3.5), TR=(n-3.5, 3.5), BL=(3.5, n-3.5)
+    const modToPx = side / n;
+    const dstTL = [3.5 * modToPx, 3.5 * modToPx];
+    const dstTR = [(n - 3.5) * modToPx, 3.5 * modToPx];
+    const dstBL = [3.5 * modToPx, (n - 3.5) * modToPx];
+
+    // Expected 4th point: bottom-right alignment center at (n-6.5, n-6.5) if V2+, else parallelogram BR
+    const vx = (triplet.tr.x - triplet.tl.x) / (n - 7);
+    const vy = (triplet.tr.y - triplet.tl.y) / (n - 7);
+    const ux = (triplet.bl.x - triplet.tl.x) / (n - 7);
+    const uy = (triplet.bl.y - triplet.tl.y) / (n - 7);
+
+    let src4, dst4;
+    if (version >= 2) {
+      const estAlignX = triplet.tl.x + (n - 10) * vx + (n - 10) * ux;
+      const estAlignY = triplet.tl.y + (n - 10) * vy + (n - 10) * uy;
+      const ref = refineBottomRightAlignment(bin, sw, sh, scale, estAlignX, estAlignY, triplet.avgU);
+      src4 = [ref.x, ref.y];
+      dst4 = [(n - 6.5) * modToPx, (n - 6.5) * modToPx];
+    } else {
+      src4 = [triplet.tr.x + triplet.bl.x - triplet.tl.x, triplet.tr.y + triplet.bl.y - triplet.tl.y];
+      dst4 = [(n - 3.5) * modToPx, (n - 3.5) * modToPx];
+    }
+
+    const H = solveHomography(
+      [[triplet.tl.x, triplet.tl.y], [triplet.tr.x, triplet.tr.y], src4, [triplet.bl.x, triplet.bl.y]],
+      [dstTL, dstTR, dst4, dstBL]
+    );
+    if (!H) return null;
+
+    const warped = warpPerspectiveToCanvas(srcData, srcW, srcH, H, side, extH);
+    const qrRect = { x: 0, y: 0, w: side, h: side, hasCalBar: true };
+    const qrSub = warped.ctx.getImageData(0, 0, side, side);
+    return { ctx: warped.ctx, w: side, h: extH, qrSub, qrRect, estN: n };
+  }
+
   function findBoundingBox(imageData) {
     const { data, width: w, height: h } = imageData;
     const cPts = [[2, 2], [w - 3, 2], [2, h - 3], [w - 3, h - 3]];
@@ -1350,6 +1674,117 @@
     return best;
   }
 
+  function decodePreRectifiedPanel(panel, outputMime) {
+    const attempts = [
+      { name: 'Camera Perspective + Cal Bar (CIELAB)', img: panel.qrSub, wb: false, qrRect: panel.qrRect, useCal: true },
+      { name: 'Camera Perspective WB (CIELAB)',        img: panel.qrSub, wb: true,  qrRect: panel.qrRect, useCal: false },
+      { name: 'Camera Perspective Raw (CIELAB)',       img: panel.qrSub, wb: false, qrRect: panel.qrRect, useCal: false },
+    ];
+    const candidateNs = [panel.estN];
+    if (panel.estN - 4 >= 21) candidateNs.push(panel.estN - 4);
+    if (panel.estN + 4 <= 177) candidateNs.push(panel.estN + 4);
+
+    let bestScore = -1e9;
+    let best = null;
+
+    for (const att of attempts) {
+      for (const n of candidateNs) {
+        for (let pIdx = 0; pIdx < CQR_PALETTES.length; pIdx++) {
+          const palSpec = CQR_PALETTES[pIdx];
+          if (att.useCal && palSpec.name.startsWith('Legacy')) continue;
+          const measuredPal = att.useCal ? sampleCalibrationBar(panel.ctx, panel.w, panel.h, att.qrRect, n, palSpec.mode) : null;
+          if (att.useCal && !measuredPal) continue;
+
+          const { indices, meanErr, finderScore } = sampleAndClassify(att.img, n, att.wb, measuredPal, palSpec.pal);
+          if (finderScore < 0.65 && best) continue;
+
+          const tileBlobs = new Array(16).fill(null);
+          const streamChunks = {};
+          const rawLayerTexts = [];
+          let isStreamMode = false;
+          let expectedTotalChunks = 4;
+          const layerResults = [];
+          let decodedLayers = 0;
+          let recoveredTiles = 0;
+          let detectedLayout = 'Full Stream';
+          let detectedMime = outputMime;
+
+          for (let l = 0; l < palSpec.layers.length; l++) {
+            const meta = palSpec.layers[l];
+            const mat = new Uint8Array(n * n);
+            for (let i = 0; i < n * n; i++) mat[i] = (indices[i] >> meta.bit) & 1;
+            const dec = decodeBinaryMatrixRaw(mat, n);
+            const streamParsed = (palSpec.mode === 16 && dec.ok) ? unpackStreamLayer(dec.bytes) : null;
+            if (streamParsed) {
+              isStreamMode = true;
+              decodedLayers++;
+              detectedMime = streamParsed.mime;
+              expectedTotalChunks = streamParsed.totalChunks;
+              streamChunks[streamParsed.chunkIdx] = streamParsed.bytes;
+              layerResults.push({ name: meta.name, hex: meta.hex, ok: true, tileCount: 4, bytes: dec.bytes.length, chunkIdx: streamParsed.chunkIdx });
+              continue;
+            }
+            const tileParsed = (palSpec.mode === 16 && dec.ok) ? unpackLayerBinary(dec.bytes) : null;
+            if (tileParsed) {
+              decodedLayers++;
+              detectedLayout = tileParsed.layout;
+              detectedMime = tileParsed.mime;
+              for (const t of tileParsed.tiles) {
+                if (!tileBlobs[t.index]) { tileBlobs[t.index] = t.blob; recoveredTiles++; }
+              }
+              layerResults.push({ name: meta.name, hex: meta.hex, ok: true, tileCount: tileParsed.tiles.length, bytes: dec.bytes.length });
+              continue;
+            }
+            if (dec.ok && dec.text) {
+              decodedLayers++;
+              rawLayerTexts.push(dec.text);
+              layerResults.push({ name: meta.name, hex: meta.hex, ok: true, tileCount: 1, bytes: dec.bytes.length });
+            } else {
+              rawLayerTexts.push('');
+              layerResults.push({ name: meta.name, hex: meta.hex, ok: false, tileCount: 0, bytes: 0 });
+            }
+          }
+
+          const allCqrEntries = (!isStreamMode && recoveredTiles === 0 && rawLayerTexts.some(Boolean))
+            ? unpackAllCqrEntries(rawLayerTexts)
+            : [];
+          const urlEntries = allCqrEntries.filter(e => !!e.uri);
+          const isUrlMode = allCqrEntries.length > 0;
+          const totalL = palSpec.layers.length;
+          const effectiveUnits = isStreamMode ? (decodedLayers * 4) : (isUrlMode ? allCqrEntries.length : recoveredTiles);
+          const score = (decodedLayers / totalL) * 120 + effectiveUnits * 5 + finderScore * 15 - meanErr * 0.4;
+
+          if (score > bestScore && (effectiveUnits > 0 || !best)) {
+            bestScore = score;
+            best = {
+              method: att.name + ' • ' + palSpec.name,
+              gridSize: n,
+              version: Math.floor((n - 21) / 4) + 1,
+              decodedLayers,
+              totalLayers: totalL,
+              recoveredTiles: effectiveUnits,
+              isStreamMode,
+              isUrlMode,
+              allCqrEntries,
+              urlEntries,
+              expectedTotalChunks,
+              streamChunks,
+              layout: isStreamMode ? 'Full Stream' : (isUrlMode ? autoGridForCount(urlEntries.length || allCqrEntries.length) : detectedLayout),
+              mime: detectedMime,
+              meanErr,
+              tileBlobs,
+              layerResults,
+            };
+          }
+          if (decodedLayers === totalL && effectiveUnits > 0 && meanErr < 18) break;
+        }
+        if (best && best.decodedLayers === best.totalLayers && best.recoveredTiles > 0 && best.meanErr < 18) break;
+      }
+      if (best && best.decodedLayers === best.totalLayers && best.recoveredTiles > 0 && best.meanErr < 18) break;
+    }
+    return best;
+  }
+
   async function decodeStackedColorQr(imgEl, outputMime) {
     const w = imgEl.naturalWidth || imgEl.width;
     const h = imgEl.naturalHeight || imgEl.height;
@@ -1360,12 +1795,11 @@
     const fullData = ctx.getImageData(0, 0, w, h);
     const bbox = findBoundingBox(fullData);
 
-    // Detect Dual-Stack 16-Color QR Card (2 side-by-side panels, width/height >= 1.55)
+    // 1) Fast path for clean digital Dual-QR Cards (2 side-by-side panels)
     if (bbox && (bbox.w / Math.max(1, bbox.h)) >= 1.55) {
       const midX = Math.floor(bbox.x + bbox.w / 2);
       const leftBest = decodeSinglePanelFromCtx(ctx, w, h, 0, midX, outputMime);
       const rightBest = decodeSinglePanelFromCtx(ctx, w, h, midX, w - midX, outputMime);
-
       const allChunks = new Array(8).fill(null);
       const allLayers = [];
       let totalDecoded = 0;
@@ -1374,15 +1808,14 @@
         mime = leftBest.mime;
         Object.keys(leftBest.streamChunks).forEach(k => { allChunks[parseInt(k, 10)] = leftBest.streamChunks[k]; });
         totalDecoded += leftBest.decodedLayers;
-        leftBest.layerResults.forEach((lr, i) => allLayers.push({ ...lr, name: 'QR A • ' + lr.name }));
+        leftBest.layerResults.forEach(lr => allLayers.push({ ...lr, name: 'QR A • ' + lr.name }));
       }
       if (rightBest && rightBest.isStreamMode) {
         mime = rightBest.mime;
         Object.keys(rightBest.streamChunks).forEach(k => { allChunks[parseInt(k, 10)] = rightBest.streamChunks[k]; });
         totalDecoded += rightBest.decodedLayers;
-        rightBest.layerResults.forEach((lr, i) => allLayers.push({ ...lr, name: 'QR B • ' + lr.name }));
+        rightBest.layerResults.forEach(lr => allLayers.push({ ...lr, name: 'QR B • ' + lr.name }));
       }
-
       if (allChunks.every(Boolean)) {
         const totalLen = allChunks.reduce((s, c) => s + c.length, 0);
         const fullBytes = new Uint8Array(totalLen);
@@ -1395,40 +1828,86 @@
           const decImg = await loadImageFromSrc(u);
           imgW = decImg.naturalWidth || decImg.width;
           imgH = decImg.naturalHeight || decImg.height;
-        } finally {
-          URL.revokeObjectURL(u);
-        }
+        } finally { URL.revokeObjectURL(u); }
         const avgErr = ((leftBest ? leftBest.meanErr : 0) + (rightBest ? rightBest.meanErr : 0)) * 0.5;
         return {
           method: (leftBest ? leftBest.method : 'Calibrated Bar (CIELAB)'),
           gridSize: leftBest ? leftBest.gridSize : 0,
           version: leftBest ? leftBest.version : 0,
-          panelCount: 2,
-          decodedLayers: totalDecoded,
-          totalLayers: 8,
-          recoveredTiles: 16,
-          isStreamMode: true,
-          layout: 'Dual-QR Full Stream',
-          mime,
-          meanErr: avgErr,
-          tileBlobs: new Array(16).fill(null),
-          layerResults: allLayers,
-          imageBlob: blob,
-          imageCanvas: null,
-          width: imgW,
-          height: imgH,
+          panelCount: 2, decodedLayers: totalDecoded, totalLayers: 8, recoveredTiles: 16,
+          isStreamMode: true, layout: 'Dual-QR Full Stream', mime, meanErr: avgErr,
+          tileBlobs: new Array(16).fill(null), layerResults: allLayers,
+          imageBlob: blob, imageCanvas: null, width: imgW, height: imgH,
         };
       }
-      throw new Error('Dual-QR decode incomplete (' + totalDecoded + '/8 layers recovered). Ensure both 16-color QR panels and calibration bars are sharp and fully visible.');
     }
 
-    // Single 16-Color QR Panel (4 layers)
-    const best = decodeSinglePanelFromCtx(ctx, w, h, 0, w, outputMime);
+    // 2) Fast path for clean digital Single-QR
+    let best = decodeSinglePanelFromCtx(ctx, w, h, 0, w, outputMime);
+
+    // 3) Phone-Camera Perspective Rectifier fallback (handles 3000x4000 rotated/tilted/shadowed photos!)
+    if (!best || best.recoveredTiles === 0) {
+      const det = detectFinderCenters(imgEl);
+      const triplets = findBestFinderTriplets(det.finders);
+      if (triplets.length >= 1) {
+        const panels = triplets
+          .map(tr => rectifyTripletToPanel(fullData, w, h, tr, det.bin, det.sw, det.sh, det.scale))
+          .filter(Boolean);
+        if (panels.length === 2) {
+          const leftP = decodePreRectifiedPanel(panels[0], outputMime);
+          const rightP = decodePreRectifiedPanel(panels[1], outputMime);
+          const allChunks = new Array(8).fill(null);
+          const allLayers = [];
+          let totalDecoded = 0;
+          let mime = outputMime;
+          if (leftP && leftP.isStreamMode) {
+            mime = leftP.mime;
+            Object.keys(leftP.streamChunks).forEach(k => { allChunks[parseInt(k, 10)] = leftP.streamChunks[k]; });
+            totalDecoded += leftP.decodedLayers;
+            leftP.layerResults.forEach(lr => allLayers.push({ ...lr, name: 'QR A • ' + lr.name }));
+          }
+          if (rightP && rightP.isStreamMode) {
+            mime = rightP.mime;
+            Object.keys(rightP.streamChunks).forEach(k => { allChunks[parseInt(k, 10)] = rightP.streamChunks[k]; });
+            totalDecoded += rightP.decodedLayers;
+            rightP.layerResults.forEach(lr => allLayers.push({ ...lr, name: 'QR B • ' + lr.name }));
+          }
+          if (allChunks.every(Boolean)) {
+            const totalLen = allChunks.reduce((s, c) => s + c.length, 0);
+            const fullBytes = new Uint8Array(totalLen);
+            let off = 0;
+            for (let i = 0; i < 8; i++) { fullBytes.set(allChunks[i], off); off += allChunks[i].length; }
+            const blob = new Blob([fullBytes], { type: mime });
+            const u = URL.createObjectURL(blob);
+            let imgW = 0, imgH = 0;
+            try {
+              const decImg = await loadImageFromSrc(u);
+              imgW = decImg.naturalWidth || decImg.width;
+              imgH = decImg.naturalHeight || decImg.height;
+            } finally { URL.revokeObjectURL(u); }
+            return {
+              method: leftP.method, gridSize: leftP.gridSize, version: leftP.version,
+              panelCount: 2, decodedLayers: totalDecoded, totalLayers: 8, recoveredTiles: 16,
+              isStreamMode: true, layout: 'Dual-QR Full Stream', mime,
+              meanErr: (leftP.meanErr + rightP.meanErr) * 0.5,
+              tileBlobs: new Array(16).fill(null), layerResults: allLayers,
+              imageBlob: blob, imageCanvas: null, width: imgW, height: imgH,
+            };
+          }
+          if (leftP && leftP.recoveredTiles > 0) best = leftP;
+          else if (rightP && rightP.recoveredTiles > 0) best = rightP;
+        } else if (panels.length === 1) {
+          const pBest = decodePreRectifiedPanel(panels[0], outputMime);
+          if (pBest && (pBest.recoveredTiles > 0 || !best)) best = pBest;
+        }
+      }
+    }
+
     if (!best || best.recoveredTiles === 0) {
       const diag = best
-        ? (' [diag: ' + w + 'x' + h + ', method=' + best.method + ', n=' + best.gridSize + ', layers=' + best.decodedLayers + '/4, err=' + best.meanErr.toFixed(1) + ']')
+        ? (' [diag: ' + w + 'x' + h + ', method=' + best.method + ', n=' + best.gridSize + ', layers=' + best.decodedLayers + '/' + (best.totalLayers || 4) + ', err=' + best.meanErr.toFixed(1) + ']')
         : (' [diag: ' + w + 'x' + h + ']');
-      throw new Error('Could not decode any image layers from this QR code. Ensure the full 16-color QR (and bottom calibration bar) is clearly visible.' + diag);
+      throw new Error('Could not decode any image layers from this QR code. Hold camera flat, avoid glare, and include the full QR + bottom calibration bar.' + diag);
     }
 
     if (best.isStreamMode) {
